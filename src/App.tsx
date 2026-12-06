@@ -177,6 +177,10 @@ function AppInner() {
     setPrimaryTab(tab);
   }, []);
 
+  // 排轴页不再限宽：六格 + 破坏那一列列下来，1200px 里必然要横向滚。窗口多宽就用多宽，
+  // 其余页面维持原来的 1200px，别跟着变。
+  const pageMax = primaryTab === 'planner' ? 'max-w-none' : 'max-w-[1200px]';
+
   return (
     <div className="min-h-screen">
         {/* Copy toast */}
@@ -184,7 +188,7 @@ function AppInner() {
           已复制到剪贴板
         </div>
         <header className="glass-header sticky top-0 z-50">
-          <div className="mx-auto max-w-[1200px] px-5 md:px-8">
+          <div className={`mx-auto ${pageMax} px-5 md:px-8`}>
             <div className="flex h-14 items-center gap-6">
               <h1 className="wordmark">HBR Toolbox</h1>
               <nav className="hidden md:flex items-center gap-6">
@@ -251,7 +255,7 @@ function AppInner() {
           </div>
         </header>
 
-        <main ref={mainRef} className="mx-auto max-w-[1200px] px-5 md:px-8 py-7 md:py-11 pb-28 md:pb-16">
+        <main ref={mainRef} className={`mx-auto ${pageMax} px-5 md:px-8 py-7 md:py-11 pb-28 md:pb-16`}>
           {/* Use display:none to preserve component state */}
           <div style={{ display: primaryTab === 'damage' && subTab === 'calculator' ? 'block' : 'none' }}>
             <DamageCalculator initialData={historyToLoad} />
