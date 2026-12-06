@@ -48,8 +48,9 @@ const minWidthStyle = (
   format: Parameters<typeof rowRootMinWidth>[0],
   acWidth: number,
   nameWidth: number,
+  slotCount: number,
 ): CSSProperties => ({
-  minWidth: rowRootMinWidth(format, acWidth, nameWidth),
+  minWidth: rowRootMinWidth(format, acWidth, nameWidth, slotCount),
   '--rc-nm-min': `${nameWidth}px`,
 } as CSSProperties);
 
@@ -89,7 +90,7 @@ const HEAD = (template: string) => (
  */
 export function RowChartBand({ model, meta, acWidth, nameWidth }: VariantProps) {
   return (
-    <div className="rc-band rc-wide" style={minWidthStyle('band', acWidth, nameWidth)}>
+    <div className="rc-band rc-wide" style={minWidthStyle('band', acWidth, nameWidth, model.slotCount)}>
       <ChartMetaBlock meta={meta} />
       {model.rows.map(row => (
         row.kind === 'modifier'
@@ -131,7 +132,7 @@ export function RowChartBand({ model, meta, acWidth, nameWidth }: VariantProps) 
  */
 export function RowChartZebra({ model, meta, acWidth, nameWidth }: VariantProps) {
   return (
-    <div className="rc-zebra rc-wide" style={minWidthStyle('zebra', acWidth, nameWidth)}>
+    <div className="rc-zebra rc-wide" style={minWidthStyle('zebra', acWidth, nameWidth, model.slotCount)}>
       <ChartMetaBlock meta={meta} />
       {model.rows.map(row => (
         row.kind === 'modifier'
@@ -171,7 +172,7 @@ export function RowChartZebra({ model, meta, acWidth, nameWidth }: VariantProps)
  */
 export function RowChartRail({ model, meta, acWidth, nameWidth }: VariantProps) {
   return (
-    <div className="rc-rail-variant rc-wide" style={minWidthStyle('rail', acWidth, nameWidth)}>
+    <div className="rc-rail-variant rc-wide" style={minWidthStyle('rail', acWidth, nameWidth, model.slotCount)}>
       <ChartMetaBlock meta={meta} />
       {HEAD(RAIL_TEMPLATE)}
       <div className="rc-rail-list">
@@ -218,7 +219,7 @@ export function RowChartRail({ model, meta, acWidth, nameWidth }: VariantProps) 
  */
 export function RowChartLog({ model, meta, acWidth, nameWidth }: VariantProps) {
   return (
-    <div className="rc-log rc-wide" style={minWidthStyle('log', acWidth, nameWidth)}>
+    <div className="rc-log rc-wide" style={minWidthStyle('log', acWidth, nameWidth, model.slotCount)}>
       <ChartMetaBlock meta={meta} />
       {HEAD(LOG_TEMPLATE)}
       {model.rows.map(row => (
@@ -392,7 +393,7 @@ export function RowChartSplit({ model, meta, cols, acWidth, nameWidth }: Variant
       // column only its own. `cols` already accounts for that (ChartHost asks
       // splitMinWidth), so this just makes the floor match what is rendered.
       style={{
-        minWidth: twoCols ? splitMinWidth(acWidth, nameWidth) : rowRootMinWidth('split', acWidth, nameWidth),
+        minWidth: twoCols ? splitMinWidth(acWidth, nameWidth, model.slotCount) : rowRootMinWidth('split', acWidth, nameWidth, model.slotCount),
         '--rc-nm-min': `${nameWidth}px`,
       } as CSSProperties}
     >

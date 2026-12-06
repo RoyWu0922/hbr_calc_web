@@ -848,6 +848,11 @@ html[data-translucent='true'] .planner-table thead th.bg-bg-card { position: sta
 }
 .rc-slots { display: flex; gap: 2px; min-width: 0; }
 .rc-slot { display: flex; align-items: center; flex: 1 1 0; gap: 3px; min-width: 0; }
+/* 部队量表（六格）时，前3 与后3 之间那条分隔。它是一根独立的 1px flex item（不是
+   某一格的 border/padding）—— 边框会把第 4 格的可用宽度吃掉 6px，而几何按等宽算，
+   于是被挤到省略号的偏偏是那一格。真节点，导出也一样：html2canvas 会丢
+   content:"" 的伪元素。 */
+.rc-slot-sep { flex: 0 0 1px; align-self: stretch; background: var(--rc-grid); }
 .rc-nm {
   flex: 0 0 30%;
   /* Floor, not a redesign of the 30/70 split. The mockups were reviewed on a
