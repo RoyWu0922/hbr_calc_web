@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { computeTurnPlanner, convertODMode, createDefaultState } from './turnPlanner';
 import {
   SQUAD_SLOT_COUNT, defaultSquadActions, dematerializeSquadTables, dropSquadSnapshot,
-  legacyFromSquad, materializeSquadTables, moveSquadAction, squadActionsOf, withSquadActions, emptySquadAction,
+  legacyFromSquad, materializeSquadTables, moveSquadAction, squadActionsOf, swapTurnCharIndices, withSquadActions, emptySquadAction,
 } from './squadPlan';
 import type { FrontAction, PlannerTurn, SquadAction, TurnPlannerState } from '../types';
 
@@ -309,5 +309,28 @@ describe('withSquadActions / moveSquadAction', () => {
 
     expect(moveSquadAction(acts, 2, 2).map(a => a.charIndex)).toEqual(acts.map(a => a.charIndex));
     expect(moveSquadAction(acts, -1, 9).map(a => a.charIndex)).toEqual(acts.map(a => a.charIndex));
+  });
+});
+
+describe('swapTurnCharIndices（入场行换名互换）', () => {
+  it('前三个格与六格的 charIndex 一起对调，SP 仍记在原来的那个人身上', () => {
+    const characters = chars(['A', 'B', 'C', 'D', 'E', 'F'], 10);
+    const t = turn('1', {
+      frontActions: [fa(0, 'A技', { spCost: 1 }), fa(1), fa(2)],
+      squadActions: [
+        squad(0, 'A技', { spCost: 1 }), squad(1), squad(2),
+        squad(3, 'D技', { spGain: 4 }), squad(4), squad(5),
+      ],
+    });
+    const swapped = swapTurnCharIndices(t, 0, 2);
+    expect(swapped.frontActions.map(a => a.charIndex)).toEqual([2, 1, 0]);
+    expect(swapped.squadActions!.map(a => a.charIndex)).toEqual([2, 1, 0, 3, 4, 5]);
+
+    // 名字也换过之后，行动仍跟着名字：槽 0 现在叫 C 但 charIndex 变了 → 计算落到
+    // 原来的槽。这里只验证「引用对调后 SP 记到对调后的槽」。
+    const next = chars(['C', 'B', 'A', 'D', 'E', 'F'], 10);
+    const [r] = computeTurnPlanner({ ...createDefaultState(), characters: next, turns: [swapped], squadTable: true });
+    expect(r.sp[2]).toBe(9);   // A 的消耗落在槽 2（现在叫 A）
+    expect(r.sp[0]).toBe(10);
   });
 });

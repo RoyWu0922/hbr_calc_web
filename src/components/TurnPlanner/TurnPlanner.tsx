@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, Fragment, useCallback, type DragEvent } from 'react';
 import { TurnPlannerState, PlannerTurn, FrontAction, SquadAction, ODMode, ComputedTurnResult } from '../../types';
 import { computeTurnPlanner, convertODMode, createDefaultState } from '../../engine/turnPlanner';
-import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, emptySquadAction, materializeSquadTables, moveSquadAction, squadActionsOf, withSquadActions } from '../../engine/squadPlan';
+import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, emptySquadAction, materializeSquadTables, moveSquadAction, squadActionsOf, swapTurnCharIndices, withSquadActions } from '../../engine/squadPlan';
 import { loadPlannerState, savePlannerState, saveAxle, updateAxle, getSavedAxles, updateAxleLabel, duplicateAxle, deleteAxle, deleteAxles, clearAllAxles, getAllAxles, importAxles, setAxleFolder, type SavedAxle } from '../../utils/plannerStorage';
 import { getFolders, createFolder, updateFolder, deleteFolder } from '../../utils/storage';
 import { validateAxleImport } from '../../utils/importValidation';
@@ -699,14 +699,8 @@ function DetailTable({
       if (otherIdx >= 0) {
         // Swap: otherIdx keeps oldName, update turn charIndex references
         next[otherIdx] = { ...next[otherIdx], name: oldName };
-        updatedTurns = state.turns.map(t => ({
-          ...t,
-          frontActions: t.frontActions.map(fa => {
-            if (fa.charIndex === otherIdx) return { ...fa, charIndex: i };
-            if (fa.charIndex === i) return { ...fa, charIndex: otherIdx };
-            return fa;
-          }) as typeof t.frontActions,
-        }));
+        // 部队量表开着时计算只读六格，所以对调要把 squadActions 一起搬（见 squadPlan）。
+        updatedTurns = state.turns.map(t => swapTurnCharIndices(t, i, otherIdx));
         if (state.skillOverrides) {
           const o = { ...state.skillOverrides };
           const a = o[i];

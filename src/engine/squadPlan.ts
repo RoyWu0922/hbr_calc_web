@@ -55,7 +55,7 @@ function slotIndex(v: unknown, count: number): number {
  * 从 legacy 推一份六格：前三格照 frontActions 抄，后三格的人是 `backSlotChars`
  * 的第 n 个，SP 只带得走 legacy 的净变化（消耗算 0，全部记成获得）。
  *
- * 前排一个人都没填时后三格是空的。只填了 1–2 人时仍会把剩下的人按身份序填进后三格
+ * 前排一个人都没填时后三格是空的。只填了 1–2 人时仍会把剩下的人按槽位号升序填进后三格
  * —— 这是 legacy 那张表的投影，用户看到的就是这个；他们若想把人换到前排，先在那一
  * 格选「—」即可（选人即挪人）。这是有意的，不是漏掉的分支。
  */
@@ -162,6 +162,24 @@ export function moveSquadAction(actions: readonly SquadAction[], from: number, t
   const [moved] = acts.splice(from, 1);
   acts.splice(to, 0, moved);
   return acts;
+}
+
+/**
+ * 换名互换：把一回合里 i / j 两个槽位的引用对调。
+ *
+ * 入场行把两个名字填成对方的，main 的语义是「行动跟着名字走」—— 只对调
+ * `charIndex`，SP 池、行动文字都留在原槽。部队量表开着时计算只读六格，所以这里
+ * 必须连 `squadActions` 一起对调，否则换完名六格里还是原来那个人，行动就算到别人
+ * 头上；关模式时 `frontActions` 是被覆盖的那份，也一起搬。
+ */
+export function swapTurnCharIndices(turn: PlannerTurn, i: number, j: number): PlannerTurn {
+  const swap = <T extends { charIndex: number }>(a: T): T =>
+    (a.charIndex === j ? { ...a, charIndex: i } : a.charIndex === i ? { ...a, charIndex: j } : a);
+  return {
+    ...turn,
+    frontActions: turn.frontActions.map(swap) as PlannerTurn['frontActions'],
+    ...(turn.squadActions ? { squadActions: turn.squadActions.map(swap) } : {}),
+  };
 }
 
 /** 开模式：把还没有六格的回合补成完整六格，别的什么都不动。 */
