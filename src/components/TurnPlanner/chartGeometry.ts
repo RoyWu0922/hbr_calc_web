@@ -114,12 +114,13 @@ function slotNeed(spec: RowSpec, acW: number, nameW: number): number {
 const SLOT_SEP = 1;
 
 /**
- * What the 部队量表 divider costs once, ON TOP of the slot gaps: the separator is
- * its own flex item, so it adds one item width plus the two gaps either side of it.
- * Zero at 3 slots — nothing is inserted there.
+ * What the 部队量表 divider costs once, ON TOP of the slot gaps. Inserting one flex
+ * item where there used to be a single gap adds the item's own width AND one more
+ * gap (that one gap becomes gap + item + gap) — not two: the second gap was already
+ * being paid for between slots 3 and 4.
  */
 function sepCost(slotGap: number, slotCount: number): number {
-  return slotCount > 3 ? SLOT_SEP + slotGap * 2 : 0;
+  return slotCount > 3 ? SLOT_SEP + slotGap : 0;
 }
 
 /**

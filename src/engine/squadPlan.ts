@@ -39,6 +39,10 @@ function slotIndex(v: unknown, count: number): number {
 /**
  * 从 legacy 推一份六格：前三格照 frontActions 抄，后三格的人是 `backSlotChars`
  * 的第 n 个，SP 只带得走 legacy 的净变化（消耗算 0，全部记成获得）。
+ *
+ * 前排一个人都没填时后三格是空的。只填了 1–2 人时仍会把剩下的人按身份序填进后三格
+ * —— 这是 legacy 那张表的投影，用户看到的就是这个；他们若想把人换到前排，先在那一
+ * 格选「—」即可（选人即挪人）。这是有意的，不是漏掉的分支。
  */
 export function defaultSquadActions(turn: PlannerTurn, characters: readonly TurnPlannerChar[]): SquadAction[] {
   const backs = backSlotChars(turn, characters);
@@ -104,7 +108,9 @@ export function legacyFromSquad(actions: readonly SquadAction[]): {
   }
   for (let i = 3; i < 6; i++) {
     const a = actions[i] ?? emptySquadAction();
-    backSPGain.push(Math.round((a.spGain - a.spCost) * 1e6) / 1e6);
+    // 空格不产生 SP：与引擎的 charIndex >= 0 规则一致，否则空位上残留的「获得SP」
+    // 会顺着 backSPGain 进到老客户端 / 关模式后的计算里。
+    backSPGain.push(a.charIndex < 0 ? 0 : Math.round((a.spGain - a.spCost) * 1e6) / 1e6);
   }
   return {
     frontActions: front as [FrontAction, FrontAction, FrontAction],

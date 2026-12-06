@@ -800,12 +800,10 @@ function DetailTable({
         const acts = squadActionsOf(t, characters);
         const [moved] = acts.splice(fromAi, 1);
         acts.splice(toAi, 0, moved);
-        const fns = [...t.frontActions] as typeof t.frontActions;
-        for (let i = 0; i < 3; i++) {
-          const a = acts[i];
-          fns[i] = { charIndex: a.charIndex, action: a.action, spCost: a.spCost, spGain: a.spGain, odGain: a.odGain, dr: a.dr };
-        }
-        return { ...t, squadActions: acts, frontActions: fns };
+        // 拖完同样要把六格压回 legacy 两份字段：拖拽能把带 SP 的格子挪进 / 挪出后三格，
+        // 只抄 frontActions 会让 backSPGain 留在旧值上，开着模式分享出去就与眼前这张表不符。
+        const { frontActions, backSPGain } = legacyFromSquad(acts);
+        return { ...t, squadActions: acts, frontActions, backSPGain };
       });
       return;
     }

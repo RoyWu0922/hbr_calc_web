@@ -238,3 +238,45 @@ describe('squadActionsOf · 同一个人不许重复', () => {
     expect(r.sp[0]).toBe(10);
   });
 });
+
+describe('空格不产生任何东西', () => {
+  const characters = chars(['A', 'B', 'C', 'D', 'E', 'F'], 10);
+
+  it('defaultSquadActions：前排全空时后三格是 -1，不是 A/B/C', () => {
+    const acts = defaultSquadActions(turn('1'), characters);
+    expect(acts.map(a => a.charIndex)).toEqual([-1, -1, -1, -1, -1, -1]);
+  });
+
+  it('空格上残留的 OD / 破坏不计入本回合', () => {
+    const t = turn('1', {
+      squadActions: [
+        squad(0, '', { odGain: 1, dr: 2 }),
+        squad(-1, '残留', { odGain: 5, dr: 7, spGain: 3 }),
+        squad(2), squad(3), squad(4), squad(5),
+      ],
+      bossDR: 10,
+    });
+    const [r] = computeTurnPlanner(state([t], { characters, turns: [t], squadTable: true }));
+    expect(r.odAssist).toBeCloseTo(1, 10);
+    expect(r.cumulativeDR).toBe(2);
+  });
+
+  it('legacyFromSquad：空格的后排净 SP 记 0，不顺着 backSPGain 漏出去', () => {
+    const acts = [squad(0), squad(1), squad(2), squad(-1, '', { spGain: 9 }), squad(4, '', { spGain: 2 }), squad(5)];
+    expect(legacyFromSquad(acts).backSPGain).toEqual([0, 2, 0]);
+  });
+
+  it('重复人被清空的那格，OD / 破坏也不进本回合', () => {
+    const t = turn('1', {
+      squadActions: [
+        squad(0, '', { odGain: 1, dr: 1 }),
+        squad(0, '', { odGain: 4, dr: 4 }),
+        squad(2), squad(3), squad(4), squad(5),
+      ],
+      bossDR: 10,
+    });
+    const [r] = computeTurnPlanner(state([t], { characters, turns: [t], squadTable: true }));
+    expect(r.odAssist).toBeCloseTo(1, 10);
+    expect(r.cumulativeDR).toBe(1);
+  });
+});

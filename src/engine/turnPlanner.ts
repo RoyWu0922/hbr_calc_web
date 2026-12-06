@@ -53,8 +53,11 @@ export function computeTurnPlanner(state: TurnPlannerState): ComputedTurnResult[
     }
 
     // ── OD ──────────────────────────────────────────────────
+    // 空格（charIndex < 0）不贡献 OD / 破坏，与 SP 那条规则对齐：格子里没人就没发生
+    // 任何事，残留在空格的数不该进本回合。legacy 路径保持原样（它没有 charIndex 可依，
+    // 而且老轴数值不许变）。
     const frontOD = squadActs
-      ? squadActs.reduce((s, a) => s + a.odGain, 0)
+      ? squadActs.reduce((s, a) => (a.charIndex >= 0 ? s + a.odGain : s), 0)
       : turn.frontActions.reduce((s, a) => s + a.odGain, 0);
     const isOD = isODRound(turn.roundLabel);
 
@@ -77,7 +80,7 @@ export function computeTurnPlanner(state: TurnPlannerState): ComputedTurnResult[
       cumulativeDR = 0;
     }
     const frontDR = squadActs
-      ? squadActs.reduce((s, a) => s + a.dr, 0)
+      ? squadActs.reduce((s, a) => (a.charIndex >= 0 ? s + a.dr : s), 0)
       : turn.frontActions.reduce((s, a) => s + a.dr, 0);
     cumulativeDR += frontDR + (turn.passiveDR ?? 0);
     const remainingDR = totalBossDR > 0 ? Math.max(0, totalBossDR - cumulativeDR) : 0;

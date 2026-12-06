@@ -9,7 +9,7 @@ import { createDefaultState } from '../../engine/turnPlanner';
 import { defaultSquadActions } from '../../engine/squadPlan';
 import type { FrontAction, PlannerTurn, TurnPlannerState } from '../../types';
 import { buildCharSkills, buildChartModel, type ChartModel, type ChartTurnRow } from './rowChartModel';
-import { derivedActionWidth, rowRootMinWidth, splitMinWidth, tableMinWidth, tableWidth, type RowFormat } from './chartGeometry';
+import { derivedActionWidth, rowRootMinWidth, splitColWidth, splitMinWidth, tableMinWidth, tableWidth, type RowFormat } from './chartGeometry';
 
 function fa(charIndex: number, action = ''): FrontAction {
   return { charIndex, action, spCost: 0, spGain: 0, odGain: 0, dr: 0 };
@@ -113,5 +113,11 @@ describe('六槽几何', () => {
     expect(tableWidth(AC, 6)).toBeGreaterThan(tableWidth(AC, 3));
     expect(tableMinWidth(AC, 6)).toBeGreaterThanOrEqual(tableWidth(AC, 6));
     expect(splitMinWidth(AC, NAME, 6)).toBeGreaterThan(splitMinWidth(AC, NAME, 3));
+  });
+
+  it('双栏切换线仍然是「两列地板 + 20px 间距 + 1px 分隔」，六槽也一样', () => {
+    expect(splitMinWidth(AC, NAME, 6)).toBe(2 * splitColWidth(AC, NAME, 6) + 21);
+    // 一列地板在六槽下也必须装得下最长技能（否则切两列等于两边都省略号）。
+    expect(derivedActionWidth('split', splitColWidth(AC, NAME, 6), NAME, 6)).toBeGreaterThanOrEqual(AC);
   });
 });
