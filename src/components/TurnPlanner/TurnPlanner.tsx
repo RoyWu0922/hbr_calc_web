@@ -795,7 +795,7 @@ function DetailTable({
     if (fromTi !== toTi || fromAi === toAi) return;
     // 部队量表开着时拖的是六格里的任意两格；关着时拖的是前三格（legacy 行为）。
     if (squadMode) {
-      // 拖拽也走 withSquadActions：它能带 SP 的格子挪进 / 挪出后三格，legacy 的
+      // 拖拽也走 withSquadActions：它能把带 SP 的格子挪进 / 挪出后三格，legacy 的
       // backSPGain 必须跟着走，否则开着模式分享出去就与眼前这张表不符。
       updateTurn(toTi, t => withSquadActions(t, moveSquadAction(squadActionsOf(t, characters), fromAi, toAi)));
       return;

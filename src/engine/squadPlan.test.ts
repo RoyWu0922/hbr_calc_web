@@ -291,20 +291,33 @@ describe('withSquadActions / moveSquadAction', () => {
       squad(3, '', { spGain: 3 }), squad(4), squad(5),
     ];
     const next = withSquadActions(t, acts);
-    expect(next.frontActions[0].action).toBe('普攻');
+    // 有人的格子：数值原样带过去（别顺手把每个人的数也清零）。
+    expect(next.frontActions[0]).toMatchObject({ charIndex: 0, action: '普攻', spCost: 2, spGain: 5, odGain: 1, dr: 3 });
     // 空格上残留的数不进投影，技能文字留着。
     expect(next.frontActions[1]).toMatchObject({ charIndex: -1, action: '被清空的人', spCost: 0, spGain: 0, odGain: 0, dr: 0 });
     expect(next.backSPGain).toEqual([3, 0, 0]);
   });
 
-  it('拖拽换序只换位置，不改数值；越界/原地不动时原样返回一份副本', () => {
+  it('拖拽换序只换位置、不改数值；把带 SP 的格子拖出后三格，backSPGain 跟着归零', () => {
+    // 先有一份非零投影：格 4 在后排，净 SP 4。
     const acts = [squad(0, 'a'), squad(1, 'b'), squad(2, 'c'), squad(3, '', { spGain: 4 }), squad(4), squad(5)];
+    const before = withSquadActions(turn('1', { frontActions: [fa(0), fa(1), fa(2)] }), acts);
+    expect(before.backSPGain).toEqual([4, 0, 0]);
+
+    // 把格 4 拖到第 1 位（后三格 → 前排），数值跟着格子走。
     const moved = moveSquadAction(acts, 3, 0);
     expect(moved.map(a => a.charIndex)).toEqual([3, 0, 1, 2, 4, 5]);
     expect(moved[0].spGain).toBe(4);
-    // 拖到后三格之后 backSPGain 要跟着更新 —— 这条就是「拖完就分享」那个场景。
-    const t = withSquadActions(turn('1', { frontActions: [fa(0), fa(1), fa(2)] }), moved);
-    expect(t.backSPGain).toEqual([0, 0, 0]);
+
+    // 从那份非零投影出发重写：忘了写 backSPGain 会留住 [4, 0, 0]，这条就红。
+    const after = withSquadActions(before, moved);
+    expect(after.backSPGain).toEqual([0, 0, 0]);
+
+    // 反方向：前排带 SP 的格子挪进后三格，净 SP 出现。
+    const frontSp = [squad(0, 'a', { spGain: 6 }), squad(1), squad(2), squad(3), squad(4), squad(5)];
+    const back = moveSquadAction(frontSp, 0, 5);
+    expect(withSquadActions(before, back).backSPGain).toEqual([0, 0, 6]);
+
     expect(moveSquadAction(acts, 2, 2).map(a => a.charIndex)).toEqual(acts.map(a => a.charIndex));
     expect(moveSquadAction(acts, -1, 9).map(a => a.charIndex)).toEqual(acts.map(a => a.charIndex));
   });

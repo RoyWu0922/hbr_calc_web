@@ -9,7 +9,8 @@
  *
  *   - 分区：`frontActions` = 前三个格，`squadActions` = 六格全份（前 3 格就是
  *     frontActions 的镜像）。
- *   - 关模式：把六格压成一份 legacy 快照 —— 前三格原样进 `frontActions`，后三格
+ *   - 关模式：把六格压成一份 legacy 快照 —— 前三格进 `frontActions`（空格
+ *     `charIndex < 0` 时数值清零、技能文字保留），后三格
  *     的「获得SP − 消耗SP」进 `backSPGain`（legacy 那个数本来就是净变化）。
  *     `squadActions` 不删，再打开时原样恢复。
  *   - 开模式：有 `squadActions` 就用它，没有就从 legacy 推一份（后三格的人由
