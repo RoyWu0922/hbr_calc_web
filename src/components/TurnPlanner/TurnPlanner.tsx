@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, Fragment, useCallback, type DragEvent } from 'react';
 import { TurnPlannerState, PlannerTurn, FrontAction, SquadAction, ODMode, ComputedTurnResult } from '../../types';
 import { computeTurnPlanner, convertODMode, createDefaultState } from '../../engine/turnPlanner';
-import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, emptySquadAction, legacyFromSquad, materializeSquadTables, squadActionsOf } from '../../engine/squadPlan';
+import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, emptySquadAction, materializeSquadTables, moveSquadAction, squadActionsOf, withSquadActions } from '../../engine/squadPlan';
 import { loadPlannerState, savePlannerState, saveAxle, updateAxle, getSavedAxles, updateAxleLabel, duplicateAxle, deleteAxle, deleteAxles, clearAllAxles, getAllAxles, importAxles, setAxleFolder, type SavedAxle } from '../../utils/plannerStorage';
 import { getFolders, createFolder, updateFolder, deleteFolder } from '../../utils/storage';
 import { validateAxleImport } from '../../utils/importValidation';
@@ -771,8 +771,7 @@ function DetailTable({
         if (patch.charIndex !== undefined && patch.charIndex >= 0 && a.charIndex === patch.charIndex) return { ...a, charIndex: -1 };
         return a;
       });
-      const { frontActions, backSPGain } = legacyFromSquad(acts);
-      return { ...t, squadActions: acts, frontActions, backSPGain };
+      return withSquadActions(t, acts);
     });
   };
 
@@ -796,15 +795,9 @@ function DetailTable({
     if (fromTi !== toTi || fromAi === toAi) return;
     // 部队量表开着时拖的是六格里的任意两格；关着时拖的是前三格（legacy 行为）。
     if (squadMode) {
-      updateTurn(toTi, t => {
-        const acts = squadActionsOf(t, characters);
-        const [moved] = acts.splice(fromAi, 1);
-        acts.splice(toAi, 0, moved);
-        // 拖完同样要把六格压回 legacy 两份字段：拖拽能把带 SP 的格子挪进 / 挪出后三格，
-        // 只抄 frontActions 会让 backSPGain 留在旧值上，开着模式分享出去就与眼前这张表不符。
-        const { frontActions, backSPGain } = legacyFromSquad(acts);
-        return { ...t, squadActions: acts, frontActions, backSPGain };
-      });
+      // 拖拽也走 withSquadActions：它能带 SP 的格子挪进 / 挪出后三格，legacy 的
+      // backSPGain 必须跟着走，否则开着模式分享出去就与眼前这张表不符。
+      updateTurn(toTi, t => withSquadActions(t, moveSquadAction(squadActionsOf(t, characters), fromAi, toAi)));
       return;
     }
     updateLegacyActions(toTi, t => {

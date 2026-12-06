@@ -104,18 +104,49 @@ export function legacyFromSquad(actions: readonly SquadAction[]): {
   const backSPGain: number[] = [];
   for (let i = 0; i < 3; i++) {
     const a = actions[i] ?? emptySquadAction();
-    front.push({ charIndex: a.charIndex, action: a.action, spCost: a.spCost, spGain: a.spGain, odGain: a.odGain, dr: a.dr });
+    // 空格（charIndex < 0）什么都不产生 —— 引擎在六格路径上已经这么判，legacy 那条
+    // 路径没有 charIndex 守卫，所以投影这一侧必须把数清零，否则「清空这个人」之后
+    // 关模式 / 老客户端仍会把残留的 SP / OD / 破坏算进去，和眼前这张表不符。
+    // 技能文字留着：格子里那行字还是用户写的，只是没人执行。
+    const empty = a.charIndex < 0;
+    front.push({
+      charIndex: a.charIndex,
+      action: a.action,
+      spCost: empty ? 0 : a.spCost,
+      spGain: empty ? 0 : a.spGain,
+      odGain: empty ? 0 : a.odGain,
+      dr: empty ? 0 : a.dr,
+    });
   }
   for (let i = 3; i < 6; i++) {
     const a = actions[i] ?? emptySquadAction();
-    // 空格不产生 SP：与引擎的 charIndex >= 0 规则一致，否则空位上残留的「获得SP」
-    // 会顺着 backSPGain 进到老客户端 / 关模式后的计算里。
     backSPGain.push(a.charIndex < 0 ? 0 : Math.round((a.spGain - a.spCost) * 1e6) / 1e6);
   }
   return {
     frontActions: front as [FrontAction, FrontAction, FrontAction],
     backSPGain: backSPGain as [number, number, number],
   };
+}
+
+/**
+ * 写入六格：`squadActions` 和它压出来的 legacy 两份字段一起换。
+ *
+ * 开模式时改数据的路径只许走这一个函数（改格子、拖拽换序都算），于是「legacy 是
+ * 六格的投影」不再是每个调用点各自记得的一件事 —— 漏掉一处的后果是分享出去或关
+ * 模式之后看到另一套数，而那种 bug 在开着模式的界面上完全看不出来。
+ */
+export function withSquadActions(turn: PlannerTurn, actions: readonly SquadAction[]): PlannerTurn {
+  const acts = actions.map(a => ({ ...a }));
+  return { ...turn, squadActions: acts, ...legacyFromSquad(acts) };
+}
+
+/** 六格内换序（拖拽用）。越界或原地不动时原样返回。 */
+export function moveSquadAction(actions: readonly SquadAction[], from: number, to: number): SquadAction[] {
+  const acts = actions.map(a => ({ ...a }));
+  if (from === to || from < 0 || to < 0 || from >= acts.length || to >= acts.length) return acts;
+  const [moved] = acts.splice(from, 1);
+  acts.splice(to, 0, moved);
+  return acts;
 }
 
 /** 开模式：把还没有六格的回合补成完整六格，别的什么都不动。 */

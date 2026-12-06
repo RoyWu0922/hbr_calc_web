@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest';
 import { computeTurnPlanner, convertODMode, createDefaultState } from './turnPlanner';
 import {
   SQUAD_SLOT_COUNT, defaultSquadActions, dematerializeSquadTables, dropSquadSnapshot,
-  legacyFromSquad, materializeSquadTables, squadActionsOf, emptySquadAction,
+  legacyFromSquad, materializeSquadTables, moveSquadAction, squadActionsOf, withSquadActions, emptySquadAction,
 } from './squadPlan';
 import type { FrontAction, PlannerTurn, SquadAction, TurnPlannerState } from '../types';
 
@@ -278,5 +278,34 @@ describe('空格不产生任何东西', () => {
     const [r] = computeTurnPlanner(state([t], { characters, turns: [t], squadTable: true }));
     expect(r.odAssist).toBeCloseTo(1, 10);
     expect(r.cumulativeDR).toBe(1);
+  });
+});
+
+describe('withSquadActions / moveSquadAction', () => {
+  it('写入六格时 legacy 两份字段一起换，前排空格清零、后三格净 SP 跟上', () => {
+    const t = turn('1', { frontActions: [fa(0, '旧'), fa(1), fa(2)], backSPGain: [0, 0, 0] });
+    const acts = [
+      squad(0, '普攻', { spCost: 2, spGain: 5, odGain: 1, dr: 3 }),
+      squad(-1, '被清空的人', { spCost: 4, spGain: 9, odGain: 2, dr: 6 }),
+      squad(2),
+      squad(3, '', { spGain: 3 }), squad(4), squad(5),
+    ];
+    const next = withSquadActions(t, acts);
+    expect(next.frontActions[0].action).toBe('普攻');
+    // 空格上残留的数不进投影，技能文字留着。
+    expect(next.frontActions[1]).toMatchObject({ charIndex: -1, action: '被清空的人', spCost: 0, spGain: 0, odGain: 0, dr: 0 });
+    expect(next.backSPGain).toEqual([3, 0, 0]);
+  });
+
+  it('拖拽换序只换位置，不改数值；越界/原地不动时原样返回一份副本', () => {
+    const acts = [squad(0, 'a'), squad(1, 'b'), squad(2, 'c'), squad(3, '', { spGain: 4 }), squad(4), squad(5)];
+    const moved = moveSquadAction(acts, 3, 0);
+    expect(moved.map(a => a.charIndex)).toEqual([3, 0, 1, 2, 4, 5]);
+    expect(moved[0].spGain).toBe(4);
+    // 拖到后三格之后 backSPGain 要跟着更新 —— 这条就是「拖完就分享」那个场景。
+    const t = withSquadActions(turn('1', { frontActions: [fa(0), fa(1), fa(2)] }), moved);
+    expect(t.backSPGain).toEqual([0, 0, 0]);
+    expect(moveSquadAction(acts, 2, 2).map(a => a.charIndex)).toEqual(acts.map(a => a.charIndex));
+    expect(moveSquadAction(acts, -1, 9).map(a => a.charIndex)).toEqual(acts.map(a => a.charIndex));
   });
 });

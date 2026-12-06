@@ -109,6 +109,11 @@ describe('六槽几何', () => {
     }
   });
 
+  it('表格版式按「回合 + 槽数 ×(名字 + 行动) + OD」求和，六槽也一样', () => {
+    // 与 chartGeometry.TABLE_FIXED 一致：回合 56 / 名字 56 / OD 64。
+    expect(tableWidth(AC, 6)).toBe(56 + 64 + 6 * (56 + Math.max(100, AC + 10)));
+  });
+
   it('表格版式与双栏切换线也按槽数放大', () => {
     expect(tableWidth(AC, 6)).toBeGreaterThan(tableWidth(AC, 3));
     expect(tableMinWidth(AC, 6)).toBeGreaterThanOrEqual(tableWidth(AC, 6));
