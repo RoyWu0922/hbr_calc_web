@@ -1612,7 +1612,7 @@ function SimpleTable({
   const model = useMemo(() => buildChartModel(state, computed), [state, computed]);
   const meta = useMemo(() => buildChartMeta(state, title, author, notes), [state, title, author, notes]);
   const { format, setFormat } = useSimpleFormat();
-  // 六格模式把信息卡收窄 40px，让六列各多分到几个像素（1600 出头的窗口才放得下）。
+  // 六格模式把信息卡收窄到 340，让六列各多分到几个像素（1920 窗口下刚好放下）。
   const squadMode = !!state.squadTable;
   // 角色技能栏 visibility. A per-viewer display preference like the 版式, so it
   // lives in localStorage and stays out of TurnPlannerState.
@@ -1720,7 +1720,7 @@ function SimpleTable({
       {/* 移动端纵向堆叠(时间线在介绍卡下方, 整宽可完整截屏), 桌面端并排 */}
       <div className="flex flex-col md:flex-row gap-4 md:items-start">
         {/* Left: Meta inputs */}
-        <div className={`card space-y-2 text-sm flex-shrink-0 w-full ${squadMode ? 'md:w-[360px]' : 'md:w-[400px]'}`}>
+        <div className={`card space-y-2 text-sm flex-shrink-0 w-full ${squadMode ? 'md:w-[340px]' : 'md:w-[400px]'}`}>
           <div>
             <div className="input-label">标题</div>
             <input className="input-field text-xs py-1.5" placeholder="第xx期打分 xx队 无限od流" value={title} onChange={e => { setTitle(e.target.value); onTitleChange(e.target.value); }} />
@@ -2121,8 +2121,9 @@ export default function TurnPlanner({ mode, onSwitchToEditor, onWideChange }: {
 
   const computed = useMemo(() => computeTurnPlanner(state), [state]);
 
-  // 六格模式才放开页面宽度；关掉模式回到 1200，默认三格轴不该被拉满整屏。
-  useEffect(() => { onWideChange?.(!!state.squadTable); }, [state.squadTable, onWideChange]);
+  // 六格模式才放开页面宽度；关掉模式、或切到「轴表记录」（搜索 + 列表，不需要宽）
+  // 都回到 1200，默认三格轴不该被拉满整屏。
+  useEffect(() => { onWideChange?.(mode === 'editor' && !!state.squadTable); }, [mode, state.squadTable, onWideChange]);
 
   if (!loaded) return <div className="text-text-muted p-8 text-center">加载中...</div>;
 
