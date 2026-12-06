@@ -1612,6 +1612,8 @@ function SimpleTable({
   const model = useMemo(() => buildChartModel(state, computed), [state, computed]);
   const meta = useMemo(() => buildChartMeta(state, title, author, notes), [state, title, author, notes]);
   const { format, setFormat } = useSimpleFormat();
+  // 六格模式把信息卡收窄 40px，让六列各多分到几个像素（1600 出头的窗口才放得下）。
+  const squadMode = !!state.squadTable;
   // 角色技能栏 visibility. A per-viewer display preference like the 版式, so it
   // lives in localStorage and stays out of TurnPlannerState.
   const { show: showSkills, setShow: setShowSkills } = useShowCharSkills();
@@ -1718,7 +1720,7 @@ function SimpleTable({
       {/* 移动端纵向堆叠(时间线在介绍卡下方, 整宽可完整截屏), 桌面端并排 */}
       <div className="flex flex-col md:flex-row gap-4 md:items-start">
         {/* Left: Meta inputs */}
-        <div className="card space-y-2 text-sm flex-shrink-0 w-full md:w-[400px]">
+        <div className={`card space-y-2 text-sm flex-shrink-0 w-full ${squadMode ? 'md:w-[360px]' : 'md:w-[400px]'}`}>
           <div>
             <div className="input-label">标题</div>
             <input className="input-field text-xs py-1.5" placeholder="第xx期打分 xx队 无限od流" value={title} onChange={e => { setTitle(e.target.value); onTitleChange(e.target.value); }} />
@@ -2078,7 +2080,15 @@ function SavedAxles({
 
 // ─── Main Component ───────────────────────────────────────────
 
-export default function TurnPlanner({ mode, onSwitchToEditor }: { mode: 'editor' | 'saved'; onSwitchToEditor: () => void }) {
+export default function TurnPlanner({ mode, onSwitchToEditor, onWideChange }: {
+  mode: 'editor' | 'saved';
+  onSwitchToEditor: () => void;
+  /**
+   * 要不要把页面容器放开宽度。只有部队量表（六格）需要：六格 + 破坏的详表和六格
+   * 简轴都比 1200 宽。页面宽度归 App 管，这里只上报状态，不自己改 DOM。
+   */
+  onWideChange?: (wide: boolean) => void;
+}) {
   const [subTab, setSubTab] = useState<PlannerSubTab>('detail');
   const [axleScore, setAxleScore] = useState(0);
   const [axleTurns, setAxleTurns] = useState(0);
@@ -2110,6 +2120,9 @@ export default function TurnPlanner({ mode, onSwitchToEditor }: { mode: 'editor'
   }, [state, loaded]);
 
   const computed = useMemo(() => computeTurnPlanner(state), [state]);
+
+  // 六格模式才放开页面宽度；关掉模式回到 1200，默认三格轴不该被拉满整屏。
+  useEffect(() => { onWideChange?.(!!state.squadTable); }, [state.squadTable, onWideChange]);
 
   if (!loaded) return <div className="text-text-muted p-8 text-center">加载中...</div>;
 
