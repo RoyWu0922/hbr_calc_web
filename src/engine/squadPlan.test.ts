@@ -65,13 +65,11 @@ describe('defaultSquadActions', () => {
     const acts = defaultSquadActions(t, characters);
     expect(acts).toHaveLength(SQUAD_SLOT_COUNT);
     expect(acts[0]).toEqual({ charIndex: 0, action: '普攻', spCost: 3, spGain: 1, odGain: 0.5, dr: 2 });
-    // 没上前三格的是 D/E/F，按身份序号排就是 3/4/5。
+    // 没上前三格的是 D/E/F，按槽位号升序就是 3/4/5。
     expect(acts.slice(3).map(a => a.charIndex)).toEqual([3, 4, 5]);
     // legacy 的一个数是净变化，推过来只能全记成获得（消耗算 0）。
     expect(acts.slice(3).map(a => [a.spCost, a.spGain])).toEqual([[0, 4], [0, 0], [0, 1.5]]);
   });
-
-  // 线上版没有身份序号：后三格按槽位号升序，这条不适用。
 
 });
 

@@ -185,7 +185,8 @@ function AppInner() {
   const wide = primaryTab === 'planner' && plannerWide;
   const pageMax = wide ? 'max-w-[1920px]' : 'max-w-[1200px]';
   // 宽屏时左右各留出固定控件（左侧图标栏、右下角回到顶部）的位置，否则卡片边会压在图标上。
-  const pagePad = wide ? 'px-5 md:pl-14 md:pr-6' : 'px-5 md:px-8';
+  // 右侧回到顶部按钮占约 44px，pr-6（24）会压上去，用 pr-12 对齐。
+  const pagePad = wide ? 'px-5 md:pl-14 md:pr-12' : 'px-5 md:px-8';
 
   return (
     <div className="min-h-screen">
