@@ -177,9 +177,15 @@ function AppInner() {
     setPrimaryTab(tab);
   }, []);
 
-  // 排轴页不再限宽：六格 + 破坏那一列列下来，1200px 里必然要横向滚。窗口多宽就用多宽，
-  // 其余页面维持原来的 1200px，别跟着变。
-  const pageMax = primaryTab === 'planner' ? 'max-w-none' : 'max-w-[1200px]';
+  // 排轴页在「部队量表」开着时才放开宽度：六格 + 破坏的详表 35 列、六格简轴都要
+  // 比 1200 宽才不用横滚；默认三格轴、轴表记录仍维持 1200，不然表格会被
+  // `min-width: 100%` 拉到整屏、列又空又稀。1920 是「六格简轴 1438 + 400 信息卡
+  // + gap + 页边距」刚好放得下的上限，再宽也不无限拉长。
+  const [plannerWide, setPlannerWide] = useState(false);
+  const wide = primaryTab === 'planner' && plannerWide;
+  const pageMax = wide ? 'max-w-[1920px]' : 'max-w-[1200px]';
+  // 宽屏时左右各留出固定控件（左侧图标栏、右下角回到顶部）的位置，否则卡片边会压在图标上。
+  const pagePad = wide ? 'px-5 md:pl-14 md:pr-6' : 'px-5 md:px-8';
 
   return (
     <div className="min-h-screen">
@@ -188,7 +194,7 @@ function AppInner() {
           已复制到剪贴板
         </div>
         <header className="glass-header sticky top-0 z-50">
-          <div className={`mx-auto ${pageMax} px-5 md:px-8`}>
+          <div className={`mx-auto ${pageMax} ${pagePad}`}>
             <div className="flex h-14 items-center gap-6">
               <h1 className="wordmark">HBR Toolbox</h1>
               <nav className="hidden md:flex items-center gap-6">
@@ -255,7 +261,7 @@ function AppInner() {
           </div>
         </header>
 
-        <main ref={mainRef} className={`mx-auto ${pageMax} px-5 md:px-8 py-7 md:py-11 pb-28 md:pb-16`}>
+        <main ref={mainRef} className={`mx-auto ${pageMax} ${pagePad} py-7 md:py-11 pb-28 md:pb-16`}>
           {/* Use display:none to preserve component state */}
           <div style={{ display: primaryTab === 'damage' && subTab === 'calculator' ? 'block' : 'none' }}>
             <DamageCalculator initialData={historyToLoad} />
@@ -277,7 +283,7 @@ function AppInner() {
             <ExtraFeatures sub={extraSubTab} />
           </div>
           <div style={{ display: primaryTab === 'planner' ? 'block' : 'none' }}>
-            <TurnPlanner mode={plannerSubTab} onSwitchToEditor={() => setPlannerSubTab('editor')} />
+            <TurnPlanner mode={plannerSubTab} onSwitchToEditor={() => setPlannerSubTab('editor')} onWideChange={setPlannerWide} />
           </div>
           <div style={{ display: primaryTab === 'guideInfo' ? 'block' : 'none' }}>
             <GuideInfoPage />
