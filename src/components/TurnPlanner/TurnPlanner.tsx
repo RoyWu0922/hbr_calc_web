@@ -1,6 +1,7 @@
 import { useState, useMemo, useEffect, useRef, Fragment, useCallback, type DragEvent } from 'react';
-import { TurnPlannerState, PlannerTurn, FrontAction, ODMode, ComputedTurnResult } from '../../types';
-import { computeTurnPlanner, createDefaultState } from '../../engine/turnPlanner';
+import { TurnPlannerState, PlannerTurn, FrontAction, SquadAction, ODMode, ComputedTurnResult } from '../../types';
+import { computeTurnPlanner, convertODMode, createDefaultState } from '../../engine/turnPlanner';
+import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, emptySquadAction, materializeSquadTables, moveSquadAction, squadActionsOf, withSquadActions } from '../../engine/squadPlan';
 import { loadPlannerState, savePlannerState, saveAxle, updateAxle, getSavedAxles, updateAxleLabel, duplicateAxle, deleteAxle, deleteAxles, clearAllAxles, getAllAxles, importAxles, setAxleFolder, type SavedAxle } from '../../utils/plannerStorage';
 import { getFolders, createFolder, updateFolder, deleteFolder } from '../../utils/storage';
 import { validateAxleImport } from '../../utils/importValidation';
@@ -573,34 +574,6 @@ function migrateODMode(exScore: boolean, odMode: number): number {
   return odMode === 500 ? 300 : odMode === 200 ? 120 : odMode;
 }
 
-/**
- * 切换 OD 表现形式(% ↔ hit)时, 换算所有 OD 输入值以保留物理 OD 量。
- * 百分比形式(300/500)与 hit 形式(120/200)互转: 数值 × newMode/oldMode
- * (300%→120: ×0.4, 120→300: ×2.5)。同形式切换(如 ex 打分 300↔500 或 120↔200)
- * 只改 odMode, 不换算数值。
- */
-function convertODMode(state: TurnPlannerState, oldMode: number, newMode: number): TurnPlannerState {
-  if (oldMode === newMode) return state;
-  const oldIsPercent = oldMode >= 300;
-  const newIsPercent = newMode >= 300;
-  if (oldIsPercent === newIsPercent) return { ...state, odMode: newMode as ODMode };
-  // 保留物理量: 所有 OD 单位数值 × 比例 (round 到 6 位小数防重复切换累积浮点误差)
-  const ratio = newMode / oldMode;
-  const scale = (v: number) => Math.round(v * ratio * 1e6) / 1e6;
-  return {
-    ...state,
-    odMode: newMode as ODMode,
-    defaultPassiveOD: scale(state.defaultPassiveOD),
-    turns: state.turns.map(t => ({
-      ...t,
-      jailOD: scale(t.jailOD),
-      passiveOD: scale(t.passiveOD),
-      pursuitOD: scale(t.pursuitOD),
-      frontActions: t.frontActions.map(fa => ({ ...fa, odGain: scale(fa.odGain) })) as PlannerTurn['frontActions'],
-    })),
-  };
-}
-
 function getODLevel(label: string): number {
   if (label.includes('OD5')) return 5;
   if (label.includes('OD4')) return 4;
@@ -704,6 +677,8 @@ function DetailTable({
 }) {
   const { characters, turns, odMode, showBreak, showEncounter, showPursuit, exScore } = state;
   const showDrag = !!state.showDrag;
+  // 部队量表：六人全可动。关着时下面每一条 legacy 分支与引入它之前完全一致。
+  const squadMode = !!state.squadTable;
   // OD 当前值显示精度：Hit数模式(120/200)用 3 位小数，百分比模式(300/500)维持 2 位
   const odDec = odMode < 300 ? 3 : 2;
   const odOverflowDec = odMode < 300 ? 3 : 1;
@@ -753,6 +728,36 @@ function DetailTable({
     setState({ ...state, turns: next });
   };
 
+  /**
+   * legacy 表格里的行动编辑。除改数据外还要把这一回合的六格快照丢掉：快照是关模式
+   * 那一刻压出来的，用户之后在旧式表格里改了行动，再打开部队量表就不该看到旧快照
+   * 把他刚改的东西盖回去（见 engine/squadPlan.ts 的 dropSquadSnapshot）。
+   */
+  const updateLegacyActions = (ti: number, fn: (t: PlannerTurn) => PlannerTurn) => {
+    updateTurn(ti, t => dropSquadSnapshot(fn(t)));
+  };
+
+  /**
+   * 部队量表的第 si 格。
+   *
+   * 选人等于「挪过去」：同一回合别的格坐着这个人就先把那边清空，于是六格里不会
+   * 出现同一个人。前三格同时镜像进 frontActions、后三格的净 SP 同时写回
+   * backSPGain —— legacy 字段始终是六格的投影，旧客户端 / 关模式那一刻的快照读到
+   * 的都是同一套数。
+   */
+  const updateSquadSlot = (ti: number, si: number, patch: Partial<SquadAction>) => {
+    updateTurn(ti, t => {
+      const cur = squadActionsOf(t, characters);
+      const acts = cur.map((a, i) => {
+        if (i === si) return { ...a, ...patch };
+        // 挪人：patch 里选了人，就把别格里同一个人的位置腾出来。
+        if (patch.charIndex !== undefined && patch.charIndex >= 0 && a.charIndex === patch.charIndex) return { ...a, charIndex: -1 };
+        return a;
+      });
+      return withSquadActions(t, acts);
+    });
+  };
+
   const updateTurnType = (ti: number, typeKey: string, normalNum: number) => {
     const newLabel = turnTypeToLabel(typeKey, normalNum);
     const newTurnType = typeKey === 'extra' ? 'extra' as const : 'normal' as const;
@@ -769,9 +774,16 @@ function DetailTable({
   const [drag, setDrag] = useState<{ ti: number; ai: number } | null>(null);
   const [dragOver, setDragOver] = useState<number | null>(null);
 
-  const moveFrontAction = (fromTi: number, fromAi: number, toTi: number, toAi: number) => {
+  const moveActionSlot = (fromTi: number, fromAi: number, toTi: number, toAi: number) => {
     if (fromTi !== toTi || fromAi === toAi) return;
-    updateTurn(toTi, t => {
+    // 部队量表开着时拖的是六格里的任意两格；关着时拖的是前三格（legacy 行为）。
+    if (squadMode) {
+      // 拖拽也走 withSquadActions：它能把带 SP 的格子挪进 / 挪出后三格，legacy 的
+      // backSPGain 必须跟着走，否则开着模式分享出去就与眼前这张表不符。
+      updateTurn(toTi, t => withSquadActions(t, moveSquadAction(squadActionsOf(t, characters), fromAi, toAi)));
+      return;
+    }
+    updateLegacyActions(toTi, t => {
       const fns = [...t.frontActions] as typeof t.frontActions;
       const [moved] = fns.splice(fromAi, 1);
       fns.splice(toAi, 0, moved);
@@ -794,7 +806,7 @@ function DetailTable({
 
   const onDropCell = (ti: number, ai: number) => (e: DragEvent) => {
     e.preventDefault();
-    if (drag) moveFrontAction(drag.ti, drag.ai, ti, ai);
+    if (drag) moveActionSlot(drag.ti, drag.ai, ti, ai);
     setDrag(null);
     setDragOver(null);
   };
@@ -823,14 +835,23 @@ function DetailTable({
   }, [deleteMode]);
 
   const [addTurnText, setAddTurnText] = useState('1');
+  /**
+   * 新回合。部队量表开着时直接写六个空格 —— 不写的话 `squadActionsOf` 会去推默认
+   * 值，把「没上前排的那三个人」固化成后三格里的真人，占住名额。空格就是空格，
+   * 用户自己选人。
+   */
+  const blankTurn = (extra: Partial<PlannerTurn> = {}): PlannerTurn => ({
+    roundLabel: '', turnType: 'normal' as const,
+    frontActions: [emptyFA(), emptyFA(), emptyFA()],
+    backSPGain: [0, 0, 0],
+    jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
+    ...(squadMode ? { squadActions: Array.from({ length: SQUAD_SLOT_COUNT }, emptySquadAction) } : {}),
+    ...extra,
+  });
+
   const addTurn = () => {
     const n = parseInt(addTurnText) || 1;
-    const newTurns: PlannerTurn[] = Array.from({ length: n }, () => ({
-      roundLabel: '', turnType: 'normal' as const,
-      frontActions: [emptyFA(), emptyFA(), emptyFA()],
-      backSPGain: [0, 0, 0],
-      jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
-    }));
+    const newTurns: PlannerTurn[] = Array.from({ length: n }, () => blankTurn());
     const next = syncNormalLabels([...turns, ...newTurns]);
     setState({ ...state, turns: next });
   };
@@ -881,12 +902,13 @@ function DetailTable({
     const q = skillSearch.trim().toLowerCase();
     const m = new Set<string>();
     turns.forEach((turn, ti) => {
-      turn.frontActions.forEach((fa, ai) => {
+      const acts = squadMode ? squadActionsOf(turn, characters) : turn.frontActions;
+      acts.forEach((fa, ai) => {
         if (fa.action && fa.action.toLowerCase().includes(q)) m.add(`${ti}-${ai}`);
       });
     });
     return m;
-  }, [turns, skillSearch]);
+  }, [turns, skillSearch, squadMode, characters]);
 
   return (
     <div className="card overflow-x-auto">
@@ -941,6 +963,16 @@ function DetailTable({
                     {showDrag && <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6l2.5 2.5 4.5-5" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}
                   </div>
                   拖拽换序
+                </label>
+                <label className="flex items-center gap-1.5 cursor-pointer select-none text-[10px] text-text-muted"
+                  title="部队量表：六人全可动，六格各自选人、填技能 / 消耗SP / 获得SP / OD / 破坏。关掉时压回旧式三段轴（六格数据保留，再打开原样恢复）"
+                  onClick={() => setState(squadMode
+                    ? { ...state, squadTable: false, turns: dematerializeSquadTables(state) }
+                    : { ...state, squadTable: true, turns: materializeSquadTables(state) })}>
+                  <div className={`w-4 h-4 rounded flex items-center justify-center border transition-all ${squadMode ? 'bg-accent border-accent' : 'toggle-off'}`}>
+                    {squadMode && <svg width="10" height="10" viewBox="0 0 12 12" fill="none"><path d="M2.5 6l2.5 2.5 4.5-5" stroke="white" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+                  </div>
+                  部队量表
                 </label>
               </div>
             )}
@@ -1073,14 +1105,19 @@ function DetailTable({
       }}>
         <colgroup>
           <col style={{ width: 48 }} />
-          {[1,2,3].map(n => <Fragment key={n}>
-            <col className="planner-col-front planner-col-group-start" style={{ width: 45 }} />
-            <col className="planner-col-front" style={{ width: 30 }} />
-            <col className="planner-col-front" style={{ width: 30 }} />
-            <col className="planner-col-front" style={{ width: 30 }} />
-            {showBreak && <col className="planner-col-front" style={{ width: 30 }} />}
-          </Fragment>)}
-          {[1,2,3].map(n => <Fragment key={`b${n}`}>
+          {(squadMode ? [0, 1, 2, 3, 4, 5] : [0, 1, 2]).map(i => {
+            const cls = squadMode && i >= 3 ? 'planner-col-back' : 'planner-col-front';
+            return (
+              <Fragment key={i}>
+                <col className={`${cls} planner-col-group-start`} style={{ width: 45 }} />
+                <col className={cls} style={{ width: 30 }} />
+                <col className={cls} style={{ width: 30 }} />
+                <col className={cls} style={{ width: 30 }} />
+                {showBreak && <col className={cls} style={{ width: 30 }} />}
+              </Fragment>
+            );
+          })}
+          {!squadMode && [1,2,3].map(n => <Fragment key={`b${n}`}>
             <col className="planner-col-back planner-col-group-start" style={{ width: 36 }} />
             <col className="planner-col-back" style={{ width: 30 }} />
           </Fragment>)}
@@ -1094,8 +1131,10 @@ function DetailTable({
         <thead>
           <tr>
             <th className="sticky left-0 bg-bg-card z-10">#</th>
-            {[1, 2, 3].map(n => <th key={n} colSpan={showBreak ? 5 : 4} className="text-center">前{n}</th>)}
-            {[1, 2, 3].map(n => <th key={`b${n}`} colSpan={2} className="text-center">后{n}</th>)}
+            {(squadMode ? [0, 1, 2, 3, 4, 5] : [0, 1, 2]).map(i => (
+              <th key={i} colSpan={showBreak ? 5 : 4} className="text-center">{i < 3 ? `前${i + 1}` : `后${i - 2}`}</th>
+            ))}
+            {!squadMode && [1, 2, 3].map(n => <th key={`b${n}`} colSpan={2} className="text-center">后{n}</th>)}
             {showPursuit && <th>追击OD</th>}
             <th>被动OD</th>
             {showBreak && <th>被动破坏</th>}
@@ -1108,11 +1147,11 @@ function DetailTable({
           <tr className="bg-indigo-500/8">
             <td className="font-bold sticky left-0 bg-indigo-500/8 z-10 text-[9px]">入场</td>
             {characters.map((c, i) => (
-              <td key={i} colSpan={i < 3 ? (showBreak ? 5 : 4) : 2}>
+              <td key={i} colSpan={squadMode ? (showBreak ? 5 : 4) : (i < 3 ? (showBreak ? 5 : 4) : 2)}>
                 <div className="flex gap-0.5">
                   <input className={TINY} style={{ flex: 1 }} placeholder={`C${i + 1}`} value={c.name}
                     onChange={e => updateChar(i, ch => ({ ...ch, name: e.target.value }))} />
-                  <EvalInput className={TINY} style={{ width: i < 3 ? '28%' : '45%' }} placeholder="SP" value={c.sp}
+                  <EvalInput className={TINY} style={{ width: (squadMode || i < 3) ? '28%' : '45%' }} placeholder="SP" value={c.sp}
                     setValue={v => updateChar(i, ch => ({ ...ch, sp: v }))} />
                 </div>
               </td>
@@ -1130,14 +1169,14 @@ function DetailTable({
           <tr className="planner-spacer"><td colSpan={99}></td></tr>
           <tr className="text-text-muted">
             <td className="text-[8px] text-center sticky left-0 bg-bg-card z-10"></td>
-            {[1, 2, 3].map(n => <Fragment key={n}>
+            {(squadMode ? [0, 1, 2, 3, 4, 5] : [0, 1, 2]).map(i => <Fragment key={i}>
               <td className="text-[8px] text-center">角色</td>
               <td className="text-[8px] text-center">消耗SP</td>
               <td className="text-[8px] text-center">获得SP</td>
               <td className="text-[8px] text-center">OD</td>
               {showBreak && <td className="text-[8px] text-center">破坏</td>}
             </Fragment>)}
-            {[1, 2, 3].map(n => <Fragment key={`b${n}`}>
+            {!squadMode && [1, 2, 3].map(n => <Fragment key={`b${n}`}>
               <td className="text-[8px] text-center">角色</td>
               <td className="text-[8px] text-center">变化SP</td>
             </Fragment>)}
@@ -1178,13 +1217,15 @@ function DetailTable({
               : (isOD || isODin || extraIsRed) ? 'rgba(239,68,68,0.06)' : isExtra ? 'rgba(34,197,94,0.04)' : '';
             const frontIdxSet = new Set(turn.frontActions.map(a => a.charIndex).filter(i => i >= 0));
             const backChars = [0, 1, 2, 3, 4, 5].filter(i => !frontIdxSet.has(i));
+            // 部队量表：这一回合实际生效的六格 —— 与引擎、简轴读的是同一个函数。
+            const squadActs = squadMode ? squadActionsOf(turn, characters) : null;
             // Auto-number modifier rows
             let modNum = 0;
             if (isModifier) { for (let k = 0; k <= ti; k++) { if (turns[k].encounterModifier !== undefined) modNum++; } }
 
             // Modifier row: short text, no character slots
             if (isModifier) {
-              const modColSpan = (showBreak ? 5 : 4) * 3 + 6;
+              const modColSpan = squadMode ? (showBreak ? 5 : 4) * SQUAD_SLOT_COUNT : (showBreak ? 5 : 4) * 3 + 6;
               return (
                 <tr key={ti} className="planner-mod-row">
                   <td className="text-center sticky left-0 z-10 font-bold text-[10px] text-purple-400"
@@ -1243,12 +1284,7 @@ function DetailTable({
                       onClick={(e) => {
                         e.stopPropagation();
                         const next = [...turns];
-                        next.splice(origTi + 1, 0, {
-                          roundLabel: '', turnType: 'normal' as const,
-                          frontActions: [emptyFA(), emptyFA(), emptyFA()],
-                          backSPGain: [0, 0, 0],
-                          jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
-                        });
+                        next.splice(origTi + 1, 0, blankTurn());
                         setState({ ...state, turns: syncNormalLabels(next) });
                       }} title="在下方插入">+</button>
                     )}
@@ -1275,6 +1311,52 @@ function DetailTable({
                     </select>
                   </td>
 
+                  {/* 部队量表：六格各选一人；关着时是原来的「前三格 + 后三格两列」 */}
+                  {squadActs ? squadActs.map((a, si) => (
+                    <Fragment key={si}>
+                      <td
+                        onDragOver={onDragOverCell(ti, si)}
+                        onDrop={onDropCell(ti, si)}
+                        onDragEnd={onDragEndCell}
+                        style={dragOver === si ? { outline: '2px solid rgba(245,158,11,0.7)', outlineOffset: '-2px' } : undefined}
+                      >
+                        <div className="flex items-center gap-1">
+                          {showDrag && (
+                            <span
+                              draggable
+                              onDragStart={onDragStartCell(ti, si)}
+                              onDragEnd={onDragEndCell}
+                              title="拖拽换序"
+                              className="cursor-grab text-text-muted/60 hover:text-accent select-none text-xs leading-none shrink-0 px-0.5"
+                            >⠿</span>
+                          )}
+                          <select className="input-field text-[8px] py-0.5 w-full text-center" value={a.charIndex}
+                            onChange={e => updateSquadSlot(ti, si, { charIndex: parseInt(e.target.value) })}>
+                            <option value={-1}>—</option>
+                            {characters.map((c, ci) => {
+                              if (!c.name) return null;
+                              // 一个人一回合只动一次：别的格里已经坐着的人不再列出，
+                              // 否则同一回合会给他叠两份 SP / OD / 破坏。
+                              const taken = squadActs.some((x, xi) => xi !== si && x.charIndex === ci);
+                              return taken ? null : <option key={ci} value={ci}>{c.name}</option>;
+                            })}
+                          </select>
+                        </div>
+                      </td>
+                      <td
+                        colSpan={showBreak ? 4 : 3}
+                        onDragOver={onDragOverCell(ti, si)}
+                        onDrop={onDropCell(ti, si)}
+                        onDragEnd={onDragEndCell}
+                        style={dragOver === si ? { background: 'rgba(245,158,11,0.15)' } : undefined}
+                      >
+                        <input className={TINY} type="text" value={a.action} placeholder="行动"
+                          style={matchSet.has(`${ti}-${si}`) ? { background: 'rgba(245,158,11,0.3)', borderColor: 'rgba(245,158,11,0.6)' } : undefined}
+                          onChange={e => updateSquadSlot(ti, si, { action: e.target.value })} />
+                      </td>
+                    </Fragment>
+                  )) : (
+                  <>
                   {/* Front 3 — Row A */}
                   {turn.frontActions.map((fa, ai) => (
                     <Fragment key={ai}>
@@ -1297,7 +1379,7 @@ function DetailTable({
                           <select className="input-field text-[8px] py-0.5 w-full text-center" value={fa.charIndex}
                             onChange={e => {
                               const ci = parseInt(e.target.value);
-                              updateTurn(ti, t => {
+                              updateLegacyActions(ti, t => {
                                 const fns = [...t.frontActions] as typeof t.frontActions;
                                 fns[ai] = { ...fns[ai], charIndex: ci };
                                 return { ...t, frontActions: fns };
@@ -1317,7 +1399,7 @@ function DetailTable({
                       >
                         <input className={TINY} type="text" value={fa.action} placeholder="行动"
                           style={matchSet.has(`${ti}-${ai}`) ? { background: 'rgba(245,158,11,0.3)', borderColor: 'rgba(245,158,11,0.6)' } : undefined}
-                          onChange={e => updateTurn(ti, t => {
+                          onChange={e => updateLegacyActions(ti, t => {
                             const fns = [...t.frontActions] as typeof t.frontActions;
                             fns[ai] = { ...fns[ai], action: e.target.value };
                             return { ...t, frontActions: fns };
@@ -1336,7 +1418,7 @@ function DetailTable({
                         </td>
                         <td rowSpan={2}>
                           <EvalInput className={TINY_NUM} value={turn.backSPGain[bi]} placeholder="0"
-                            setValue={v => updateTurn(ti, t => {
+                            setValue={v => updateLegacyActions(ti, t => {
                               const bg = [...t.backSPGain] as typeof t.backSPGain;
                               bg[bi] = v;
                               return { ...t, backSPGain: bg };
@@ -1345,6 +1427,8 @@ function DetailTable({
                       </Fragment>
                     );
                   })}
+                  </>
+                  )}
 
                   {/* 追击OD (rowSpan=2) */}
                   {showPursuit && (
@@ -1389,13 +1473,7 @@ function DetailTable({
                       <button className="text-accent/60 hover:text-accent text-sm leading-none"
                         onClick={() => {
                           const next = [...turns];
-                          next.splice(ti + 1, 0, {
-                            roundLabel: '', turnType: 'normal' as const,
-                            frontActions: [emptyFA(), emptyFA(), emptyFA()],
-                            backSPGain: [0, 0, 0],
-                            jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
-                            encounterModifier: '',
-                          });
+                          next.splice(ti + 1, 0, blankTurn({ encounterModifier: '' }));
                           setState({ ...state, turns: syncNormalLabels(next) });
                         }} title="添加词条">+</button>
                     </td>
@@ -1404,32 +1482,50 @@ function DetailTable({
 
                 {/* Row B: SP | 消耗 | 获得 | OD */}
                 <tr>
+                  {squadActs ? squadActs.map((a, si) => {
+                    const curSP = prevResult?.sp[a.charIndex] ?? (a.charIndex >= 0 ? characters[a.charIndex].sp : 0);
+                    return (
+                      <Fragment key={si}>
+                        <td className="text-center font-mono text-xs text-text-muted">{fmt(curSP)}</td>
+                        <td><EvalInput className={TINY_NUM} value={a.spCost} placeholder="0"
+                          setValue={v => updateSquadSlot(ti, si, { spCost: v })} /></td>
+                        <td><EvalInput className={TINY_NUM} value={a.spGain} placeholder="0"
+                          setValue={v => updateSquadSlot(ti, si, { spGain: v })} /></td>
+                        <td><EvalInput className={TINY_NUM} value={a.odGain} placeholder="0" step="0.1"
+                          setValue={v => updateSquadSlot(ti, si, { odGain: v })} /></td>
+                        {showBreak && (
+                          <td><EvalInput className={TINY_NUM} value={a.dr} placeholder="0" step="0.1"
+                            setValue={v => updateSquadSlot(ti, si, { dr: v })} /></td>
+                        )}
+                      </Fragment>
+                    );
+                  }) : (<>
                   {turn.frontActions.map((fa, ai) => {
                     const curSP = prevResult?.sp[fa.charIndex] ?? (fa.charIndex >= 0 ? characters[fa.charIndex].sp : 0);
                     return (
                       <Fragment key={ai}>
                         <td className="text-center font-mono text-xs text-text-muted">{fmt(curSP)}</td>
                         <td><EvalInput className={TINY_NUM} value={fa.spCost} placeholder="0"
-                          setValue={v => updateTurn(ti, t => {
+                          setValue={v => updateLegacyActions(ti, t => {
                             const fns = [...t.frontActions] as typeof t.frontActions;
                             fns[ai] = { ...fns[ai], spCost: v };
                             return { ...t, frontActions: fns };
                           })} /></td>
                         <td><EvalInput className={TINY_NUM} value={fa.spGain} placeholder="0"
-                          setValue={v => updateTurn(ti, t => {
+                          setValue={v => updateLegacyActions(ti, t => {
                             const fns = [...t.frontActions] as typeof t.frontActions;
                             fns[ai] = { ...fns[ai], spGain: v };
                             return { ...t, frontActions: fns };
                           })} /></td>
                         <td><EvalInput className={TINY_NUM} value={fa.odGain} placeholder="0" step="0.1"
-                          setValue={v => updateTurn(ti, t => {
+                          setValue={v => updateLegacyActions(ti, t => {
                             const fns = [...t.frontActions] as typeof t.frontActions;
                             fns[ai] = { ...fns[ai], odGain: v };
                             return { ...t, frontActions: fns };
                           })} /></td>
                         {showBreak && (
                           <td><EvalInput className={TINY_NUM} value={fa.dr} placeholder="0" step="0.1"
-                            setValue={v => updateTurn(ti, t => {
+                            setValue={v => updateLegacyActions(ti, t => {
                               const fns = [...t.frontActions] as typeof t.frontActions;
                               fns[ai] = { ...fns[ai], dr: v };
                               return { ...t, frontActions: fns };
@@ -1446,6 +1542,7 @@ function DetailTable({
                       <td key={bi} className="text-center font-mono text-xs text-text-muted">{fmt(curSP)}</td>
                     );
                   })}
+                  </>)}
                 </tr>
               </Fragment>
             );

@@ -38,48 +38,51 @@ export function RowChartTable({ model, meta, acWidthTable }: { model: ChartModel
   // (see tableMinWidth — the old inline `minWidth: '100%'` was killing the
   // `.planner-table` 760px floor).
   const actionCol = tableActionColWidth(acWidthTable);
+  // 行动槽数：常驻 3；部队量表开着时 6（六格各一对「角色 / 行动」列）。
+  const slots = model.slotCount;
+  const titleCols = 1 + slots * 2 + 1;
   return (
-    <table className="planner-table simple-timeline" style={{ tableLayout: 'fixed', minWidth: tableMinWidth(acWidthTable) }}>
+    <table className="planner-table simple-timeline" style={{ tableLayout: 'fixed', minWidth: tableMinWidth(acWidthTable, slots) }}>
       <colgroup>
         <col style={{ width: 56 }} />
-        <col style={{ width: 56, background: SIMPLE_SLOT_COLORS[0] }} />
-        <col style={{ width: actionCol, background: SIMPLE_SLOT_COLORS[0] }} />
-        <col style={{ width: 56, background: SIMPLE_SLOT_COLORS[1] }} />
-        <col style={{ width: actionCol, background: SIMPLE_SLOT_COLORS[1] }} />
-        <col style={{ width: 56, background: SIMPLE_SLOT_COLORS[2] }} />
-        <col style={{ width: actionCol, background: SIMPLE_SLOT_COLORS[2] }} />
+        {Array.from({ length: slots }, (_, i) => (
+          <Fragment key={i}>
+            <col style={{ width: 56, background: SIMPLE_SLOT_COLORS[i % SIMPLE_SLOT_COLORS.length] }} />
+            <col style={{ width: actionCol, background: SIMPLE_SLOT_COLORS[i % SIMPLE_SLOT_COLORS.length] }} />
+          </Fragment>
+        ))}
         <col style={{ width: 64 }} />
       </colgroup>
       <thead>
         <tr>
-          <td colSpan={8} className="font-bold text-xs text-center px-2" style={{ borderBottom: 'none' }}>
+          <td colSpan={titleCols} className="font-bold text-xs text-center px-2" style={{ borderBottom: 'none' }}>
             【{meta.title || '标题'}】 — 作者: {meta.author || '—'}
           </td>
         </tr>
         <tr>
-          <td colSpan={8} className="text-[10px] text-left px-2" style={{ borderBottom: 'none' }}>
+          <td colSpan={titleCols} className="text-[10px] text-left px-2" style={{ borderBottom: 'none' }}>
             前: <span className="font-bold">{meta.front || '—'}</span> | 后: <span className="font-bold">{meta.back || '—'}</span>
           </td>
         </tr>
         {meta.notes && (
           <tr>
-            <td colSpan={8} className="text-[10px] text-left px-2" style={{ borderBottom: 'none', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
+            <td colSpan={titleCols} className="text-[10px] text-left px-2" style={{ borderBottom: 'none', whiteSpace: 'pre-wrap', wordBreak: 'break-word' }}>
               {' '}{meta.notes}
             </td>
           </tr>
         )}
         <tr>
           <th>回合</th>
-          <th colSpan={2} className="text-center">行动槽1</th>
-          <th colSpan={2} className="text-center">行动槽2</th>
-          <th colSpan={2} className="text-center">行动槽3</th>
+          {Array.from({ length: slots }, (_, i) => (
+            <th key={i} colSpan={2} className="text-center">行动槽{i + 1}</th>
+          ))}
           <th>当前OD</th>
         </tr>
       </thead>
       <tbody>
         {model.rows.map(row => (
           row.kind === 'modifier'
-            ? <ModifierRow key={row.key} row={row} />
+            ? <ModifierRow key={row.key} row={row} slotCount={slots} />
             : <TurnRow key={row.key} row={row} />
         ))}
       </tbody>
@@ -87,11 +90,11 @@ export function RowChartTable({ model, meta, acWidthTable }: { model: ChartModel
   );
 }
 
-function ModifierRow({ row }: { row: ChartModRow }) {
+function ModifierRow({ row, slotCount }: { row: ChartModRow; slotCount: number }) {
   return (
     <tr className="planner-mod-row">
       <td className="font-bold text-[10px] text-purple-400">词条{row.modNum}</td>
-      <td colSpan={6} className="text-xs text-left pl-1 text-text-muted">{row.text}</td>
+      <td colSpan={slotCount * 2} className="text-xs text-left pl-1 text-text-muted">{row.text}</td>
       <td className={`font-mono font-bold text-xs text-center ${row.od.negative ? 'text-red-400' : 'text-accent'}`}>
         <ODValue od={row.od} />
       </td>

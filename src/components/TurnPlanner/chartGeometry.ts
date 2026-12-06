@@ -110,16 +110,32 @@ function slotNeed(spec: RowSpec, acW: number, nameW: number): number {
   return Math.ceil(Math.max(additive, (acW + fixed) / ACTION_SHARE));
 }
 
+/** `.rc-slot-sep` — the 1px divider between 前3 and 后3 in 部队量表 mode. */
+const SLOT_SEP = 1;
+
+/**
+ * What the 部队量表 divider costs once, ON TOP of the slot gaps. Inserting one flex
+ * item where there used to be a single gap adds the item's own width AND one more
+ * gap (that one gap becomes gap + item + gap) — not two: the second gap was already
+ * being paid for between slots 3 and 4.
+ */
+function sepCost(slotGap: number, slotCount: number): number {
+  return slotCount > 3 ? SLOT_SEP + slotGap : 0;
+}
+
 /**
  * Minimum width of a row 版式's root so no action has to ellipsise.
  *
  * `acW` is the widest action in px, 0 when the axle has no actions at all — the
  * result is then clamped to ROW_BASE_MIN, i.e. the layout the chart has always
  * had, so an empty chart cannot shrink either.
+ *
+ * `slotCount` is 3 normally, 6 in 部队量表 mode; the 部队量表 divider is paid for
+ * once, separately, because it is an extra flex item rather than a gap.
  */
-export function rowRootMinWidth(format: RowFormat, acW: number, nameW = 0): number {
+export function rowRootMinWidth(format: RowFormat, acW: number, nameW = 0, slotCount = 3): number {
   const spec = ROW_SPECS[format];
-  const slots = 3 * slotNeed(spec, acW, nameW) + spec.slotGap * 2;
+  const slots = slotCount * slotNeed(spec, acW, nameW) + spec.slotGap * Math.max(0, slotCount - 1) + sepCost(spec.slotGap, slotCount);
   return Math.max(ROW_BASE_MIN, spec.furniture + slots);
 }
 
@@ -132,9 +148,9 @@ export function rowRootMinWidth(format: RowFormat, acW: number, nameW = 0): numb
  * the format silently lost its two-column mode even for short skills. A half
  * only has to hold a row.
  */
-export function splitColWidth(acW: number, nameW = 0): number {
+export function splitColWidth(acW: number, nameW = 0, slotCount = 3): number {
   const spec = ROW_SPECS.split;
-  return Math.ceil(spec.furniture + 3 * slotNeed(spec, acW, nameW) + spec.slotGap * 2);
+  return Math.ceil(spec.furniture + slotCount * slotNeed(spec, acW, nameW) + spec.slotGap * Math.max(0, slotCount - 1) + sepCost(spec.slotGap, slotCount));
 }
 
 /**
@@ -143,10 +159,10 @@ export function splitColWidth(acW: number, nameW = 0): number {
  * 「the action track is at least as wide as the text it must hold」 without
  * re-deriving the furniture numbers in the test file.
  */
-export function derivedActionWidth(format: RowFormat, rootWidth: number, nameW = 0): number {
+export function derivedActionWidth(format: RowFormat, rootWidth: number, nameW = 0, slotCount = 3): number {
   const spec = ROW_SPECS[format];
   const nameFloor = Math.max(spec.nameFloor, nameW);
-  const slot = (rootWidth - spec.furniture - spec.slotGap * 2) / 3;
+  const slot = (rootWidth - spec.furniture - spec.slotGap * Math.max(0, slotCount - 1) - sepCost(spec.slotGap, slotCount)) / slotCount;
   const name = spec.ratioSplit ? Math.max(slot * (1 - ACTION_SHARE), nameFloor) : nameFloor;
   return slot - name - NAME_ACT_GAP - spec.extras;
 }
@@ -162,8 +178,8 @@ export const TABLE_FIXED = { round: 56, name: 56, od: 64 } as const;
  * `width: 100% !important`). Both are gone: the colgroup's own column widths
  * size the table, and this is the floor that makes a narrow host scroll.
  */
-export function tableMinWidth(acW: number): number {
-  return Math.max(760, tableWidth(acW));
+export function tableMinWidth(acW: number, slotCount = 3): number {
+  return Math.max(760, tableWidth(acW, slotCount));
 }
 
 /**
@@ -180,8 +196,8 @@ export function tableActionColWidth(acW: number): number {
 }
 
 /** The 表格's total column width (the columns, which is what actually sizes it). */
-export function tableWidth(acW: number): number {
-  return TABLE_FIXED.round + TABLE_FIXED.od + 3 * (TABLE_FIXED.name + tableActionColWidth(acW));
+export function tableWidth(acW: number, slotCount = 3): number {
+  return TABLE_FIXED.round + TABLE_FIXED.od + slotCount * (TABLE_FIXED.name + tableActionColWidth(acW));
 }
 
 /**
@@ -200,8 +216,8 @@ export function laneColMin(acW: number): number {
  * columns still only appear for short skills — a long skill legitimately wants
  * the full width.
  */
-export function splitMinWidth(acW: number, nameW = 0): number {
-  return 2 * splitColWidth(acW, nameW) + 21;
+export function splitMinWidth(acW: number, nameW = 0, slotCount = 3): number {
+  return 2 * splitColWidth(acW, nameW, slotCount) + 21;
 }
 
 /**
