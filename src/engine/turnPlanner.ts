@@ -1,4 +1,4 @@
-import { TurnPlannerState, ComputedTurnResult } from '../types';
+import { TurnPlannerState, ComputedTurnResult, ODMode, PlannerTurn } from '../types';
 import { squadActionsOf } from './squadPlan';
 
 /**
@@ -103,6 +103,38 @@ function getODLevel(label: string): number {
   if (label.includes('OD2')) return 2;
   if (label.includes('OD1')) return 1;
   return 0;
+}
+
+/**
+ * 切换 OD 表现形式(% ↔ hit)时, 换算所有 OD 输入值以保留物理 OD 量。
+ * 百分比形式(300/500)与 hit 形式(120/200)互转: 数值 × newMode/oldMode
+ * (300%→120: ×0.4, 120→300: ×2.5)。同形式切换(如 ex 打分 300↔500 或 120↔200)
+ * 只改 odMode, 不换算数值。
+ *
+ * 住在 engine 里是因为它挪的是轴里的每一个 OD 数值 —— 部队量表的六格也算在内，
+ * 漏一处就是「换一次单位，OD 只换了一半」。UI 只负责把下拉框的值传进来。
+ */
+export function convertODMode(state: TurnPlannerState, oldMode: number, newMode: number): TurnPlannerState {
+  if (oldMode === newMode) return state;
+  const oldIsPercent = oldMode >= 300;
+  const newIsPercent = newMode >= 300;
+  if (oldIsPercent === newIsPercent) return { ...state, odMode: newMode as ODMode };
+  // 保留物理量: 所有 OD 单位数值 × 比例 (round 到 6 位小数防重复切换累积浮点误差)
+  const ratio = newMode / oldMode;
+  const scale = (v: number) => Math.round(v * ratio * 1e6) / 1e6;
+  return {
+    ...state,
+    odMode: newMode as ODMode,
+    defaultPassiveOD: scale(state.defaultPassiveOD),
+    turns: state.turns.map(t => ({
+      ...t,
+      jailOD: scale(t.jailOD),
+      passiveOD: scale(t.passiveOD),
+      pursuitOD: scale(t.pursuitOD),
+      frontActions: t.frontActions.map(fa => ({ ...fa, odGain: scale(fa.odGain) })) as PlannerTurn['frontActions'],
+      ...(t.squadActions ? { squadActions: t.squadActions.map(a => ({ ...a, odGain: scale(a.odGain) })) } : {}),
+    })),
+  };
 }
 
 export function createDefaultState(): TurnPlannerState {

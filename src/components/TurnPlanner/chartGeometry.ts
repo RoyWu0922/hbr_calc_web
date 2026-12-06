@@ -110,16 +110,31 @@ function slotNeed(spec: RowSpec, acW: number, nameW: number): number {
   return Math.ceil(Math.max(additive, (acW + fixed) / ACTION_SHARE));
 }
 
+/** `.rc-slot-sep` — the 1px divider between 前3 and 后3 in 部队量表 mode. */
+const SLOT_SEP = 1;
+
+/**
+ * What the 部队量表 divider costs once, ON TOP of the slot gaps: the separator is
+ * its own flex item, so it adds one item width plus the two gaps either side of it.
+ * Zero at 3 slots — nothing is inserted there.
+ */
+function sepCost(slotGap: number, slotCount: number): number {
+  return slotCount > 3 ? SLOT_SEP + slotGap * 2 : 0;
+}
+
 /**
  * Minimum width of a row 版式's root so no action has to ellipsise.
  *
  * `acW` is the widest action in px, 0 when the axle has no actions at all — the
  * result is then clamped to ROW_BASE_MIN, i.e. the layout the chart has always
  * had, so an empty chart cannot shrink either.
+ *
+ * `slotCount` is 3 normally, 6 in 部队量表 mode; the 部队量表 divider is paid for
+ * once, separately, because it is an extra flex item rather than a gap.
  */
 export function rowRootMinWidth(format: RowFormat, acW: number, nameW = 0, slotCount = 3): number {
   const spec = ROW_SPECS[format];
-  const slots = slotCount * slotNeed(spec, acW, nameW) + spec.slotGap * Math.max(0, slotCount - 1);
+  const slots = slotCount * slotNeed(spec, acW, nameW) + spec.slotGap * Math.max(0, slotCount - 1) + sepCost(spec.slotGap, slotCount);
   return Math.max(ROW_BASE_MIN, spec.furniture + slots);
 }
 
@@ -134,7 +149,7 @@ export function rowRootMinWidth(format: RowFormat, acW: number, nameW = 0, slotC
  */
 export function splitColWidth(acW: number, nameW = 0, slotCount = 3): number {
   const spec = ROW_SPECS.split;
-  return Math.ceil(spec.furniture + slotCount * slotNeed(spec, acW, nameW) + spec.slotGap * Math.max(0, slotCount - 1));
+  return Math.ceil(spec.furniture + slotCount * slotNeed(spec, acW, nameW) + spec.slotGap * Math.max(0, slotCount - 1) + sepCost(spec.slotGap, slotCount));
 }
 
 /**
@@ -146,7 +161,7 @@ export function splitColWidth(acW: number, nameW = 0, slotCount = 3): number {
 export function derivedActionWidth(format: RowFormat, rootWidth: number, nameW = 0, slotCount = 3): number {
   const spec = ROW_SPECS[format];
   const nameFloor = Math.max(spec.nameFloor, nameW);
-  const slot = (rootWidth - spec.furniture - spec.slotGap * Math.max(0, slotCount - 1)) / slotCount;
+  const slot = (rootWidth - spec.furniture - spec.slotGap * Math.max(0, slotCount - 1) - sepCost(spec.slotGap, slotCount)) / slotCount;
   const name = spec.ratioSplit ? Math.max(slot * (1 - ACTION_SHARE), nameFloor) : nameFloor;
   return slot - name - NAME_ACT_GAP - spec.extras;
 }

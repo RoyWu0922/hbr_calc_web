@@ -1,7 +1,7 @@
 import { useState, useMemo, useEffect, useRef, Fragment, useCallback, type DragEvent } from 'react';
 import { TurnPlannerState, PlannerTurn, FrontAction, SquadAction, ODMode, ComputedTurnResult } from '../../types';
-import { computeTurnPlanner, createDefaultState } from '../../engine/turnPlanner';
-import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, materializeSquadTables, squadActionsOf } from '../../engine/squadPlan';
+import { computeTurnPlanner, convertODMode, createDefaultState } from '../../engine/turnPlanner';
+import { SQUAD_SLOT_COUNT, dematerializeSquadTables, dropSquadSnapshot, emptySquadAction, legacyFromSquad, materializeSquadTables, squadActionsOf } from '../../engine/squadPlan';
 import { loadPlannerState, savePlannerState, saveAxle, updateAxle, getSavedAxles, updateAxleLabel, duplicateAxle, deleteAxle, deleteAxles, clearAllAxles, getAllAxles, importAxles, setAxleFolder, type SavedAxle } from '../../utils/plannerStorage';
 import { getFolders, createFolder, updateFolder, deleteFolder } from '../../utils/storage';
 import { validateAxleImport } from '../../utils/importValidation';
@@ -11,7 +11,7 @@ import { supabase } from '../../utils/supabase';
 import { pullAll } from '../../utils/syncEngine';
 import type { Folder } from '../../types';
 import { buildChartMeta, buildChartModel, fmtFloat, isExtraRound, isODRound } from './rowChartModel';
-import { applyCharEdit, charIdentity, ensureCharIds } from './charIdentity';
+import { applyCharEdit, charIdentity, ensureCharIds } from '../../engine/charIdentity';
 import { ChartHost, FORMATS, FORMAT_LABELS, useShowCharSkills, useSimpleFormat, type ChartFormat } from './RowChart';
 import { CharSkillEditor } from './CharSkillSummary';
 
@@ -575,36 +575,6 @@ function migrateODMode(exScore: boolean, odMode: number): number {
   return odMode === 500 ? 300 : odMode === 200 ? 120 : odMode;
 }
 
-/**
- * 切换 OD 表现形式(% ↔ hit)时, 换算所有 OD 输入值以保留物理 OD 量。
- * 百分比形式(300/500)与 hit 形式(120/200)互转: 数值 × newMode/oldMode
- * (300%→120: ×0.4, 120→300: ×2.5)。同形式切换(如 ex 打分 300↔500 或 120↔200)
- * 只改 odMode, 不换算数值。
- */
-function convertODMode(state: TurnPlannerState, oldMode: number, newMode: number): TurnPlannerState {
-  if (oldMode === newMode) return state;
-  const oldIsPercent = oldMode >= 300;
-  const newIsPercent = newMode >= 300;
-  if (oldIsPercent === newIsPercent) return { ...state, odMode: newMode as ODMode };
-  // 保留物理量: 所有 OD 单位数值 × 比例 (round 到 6 位小数防重复切换累积浮点误差)
-  const ratio = newMode / oldMode;
-  const scale = (v: number) => Math.round(v * ratio * 1e6) / 1e6;
-  return {
-    ...state,
-    odMode: newMode as ODMode,
-    defaultPassiveOD: scale(state.defaultPassiveOD),
-    turns: state.turns.map(t => ({
-      ...t,
-      jailOD: scale(t.jailOD),
-      passiveOD: scale(t.passiveOD),
-      pursuitOD: scale(t.pursuitOD),
-      frontActions: t.frontActions.map(fa => ({ ...fa, odGain: scale(fa.odGain) })) as PlannerTurn['frontActions'],
-      // 部队量表六格也要跟着换，否则关掉模式再打开（或直接开着模式）OD 换算只落在一半上。
-      ...(t.squadActions ? { squadActions: t.squadActions.map(a => ({ ...a, odGain: scale(a.odGain) })) } : {}),
-    })),
-  };
-}
-
 function getODLevel(label: string): number {
   if (label.includes('OD5')) return 5;
   if (label.includes('OD4')) return 4;
@@ -785,21 +755,24 @@ function DetailTable({
   };
 
   /**
-   * 部队量表的第 si 格。前三格同时镜像进 frontActions —— legacy 字段始终是六格的
-   * 投影，于是关模式那一刻的快照、导入旧版的程序、以及任何还只认 frontActions 的
-   * 地方读到的都是同一套数。
+   * 部队量表的第 si 格。
+   *
+   * 选人等于「挪过去」：同一回合别的格坐着这个人就先把那边清空，于是六格里不会
+   * 出现同一个人。前三格同时镜像进 frontActions、后三格的净 SP 同时写回
+   * backSPGain —— legacy 字段始终是六格的投影，旧客户端 / 关模式那一刻的快照读到
+   * 的都是同一套数。
    */
   const updateSquadSlot = (ti: number, si: number, patch: Partial<SquadAction>) => {
     updateTurn(ti, t => {
-      const acts = squadActionsOf(t, characters).map((a, i) => (i === si ? { ...a, ...patch } : a));
-      const next: PlannerTurn = { ...t, squadActions: acts };
-      if (si < 3) {
-        const fns = [...t.frontActions] as typeof t.frontActions;
-        const a = acts[si];
-        fns[si] = { charIndex: a.charIndex, action: a.action, spCost: a.spCost, spGain: a.spGain, odGain: a.odGain, dr: a.dr };
-        next.frontActions = fns;
-      }
-      return next;
+      const cur = squadActionsOf(t, characters);
+      const acts = cur.map((a, i) => {
+        if (i === si) return { ...a, ...patch };
+        // 挪人：patch 里选了人，就把别格里同一个人的位置腾出来。
+        if (patch.charIndex !== undefined && patch.charIndex >= 0 && a.charIndex === patch.charIndex) return { ...a, charIndex: -1 };
+        return a;
+      });
+      const { frontActions, backSPGain } = legacyFromSquad(acts);
+      return { ...t, squadActions: acts, frontActions, backSPGain };
     });
   };
 
@@ -888,14 +861,23 @@ function DetailTable({
   }, [deleteMode]);
 
   const [addTurnText, setAddTurnText] = useState('1');
+  /**
+   * 新回合。部队量表开着时直接写六个空格 —— 不写的话 `squadActionsOf` 会去推默认
+   * 值，把「没上前排的那三个人」固化成后三格里的真人，占住名额。空格就是空格，
+   * 用户自己选人。
+   */
+  const blankTurn = (extra: Partial<PlannerTurn> = {}): PlannerTurn => ({
+    roundLabel: '', turnType: 'normal' as const,
+    frontActions: [emptyFA(), emptyFA(), emptyFA()],
+    backSPGain: [0, 0, 0],
+    jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
+    ...(squadMode ? { squadActions: Array.from({ length: SQUAD_SLOT_COUNT }, emptySquadAction) } : {}),
+    ...extra,
+  });
+
   const addTurn = () => {
     const n = parseInt(addTurnText) || 1;
-    const newTurns: PlannerTurn[] = Array.from({ length: n }, () => ({
-      roundLabel: '', turnType: 'normal' as const,
-      frontActions: [emptyFA(), emptyFA(), emptyFA()],
-      backSPGain: [0, 0, 0],
-      jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
-    }));
+    const newTurns: PlannerTurn[] = Array.from({ length: n }, () => blankTurn());
     const next = syncNormalLabels([...turns, ...newTurns]);
     setState({ ...state, turns: next });
   };
@@ -1331,12 +1313,7 @@ function DetailTable({
                       onClick={(e) => {
                         e.stopPropagation();
                         const next = [...turns];
-                        next.splice(origTi + 1, 0, {
-                          roundLabel: '', turnType: 'normal' as const,
-                          frontActions: [emptyFA(), emptyFA(), emptyFA()],
-                          backSPGain: [0, 0, 0],
-                          jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
-                        });
+                        next.splice(origTi + 1, 0, blankTurn());
                         setState({ ...state, turns: syncNormalLabels(next) });
                       }} title="在下方插入">+</button>
                     )}
@@ -1525,13 +1502,7 @@ function DetailTable({
                       <button className="text-accent/60 hover:text-accent text-sm leading-none"
                         onClick={() => {
                           const next = [...turns];
-                          next.splice(ti + 1, 0, {
-                            roundLabel: '', turnType: 'normal' as const,
-                            frontActions: [emptyFA(), emptyFA(), emptyFA()],
-                            backSPGain: [0, 0, 0],
-                            jailOD: 0, passiveOD: 0, pursuitOD: 0, passiveDR: 0, bossDR: 0,
-                            encounterModifier: '',
-                          });
+                          next.splice(ti + 1, 0, blankTurn({ encounterModifier: '' }));
                           setState({ ...state, turns: syncNormalLabels(next) });
                         }} title="添加词条">+</button>
                     </td>

@@ -15,7 +15,7 @@
  * a falsy content value), so a color bar or rail built with ::before would be
  * invisible in the exported PNG.
  */
-import type { CSSProperties, ReactNode } from 'react';
+import { Fragment, type CSSProperties, type ReactNode } from 'react';
 import type { ChartMeta, ChartSlot, ChartTurnRow, ColStatus, ODModel } from './rowChartModel';
 
 // ─── Slot ─────────────────────────────────────────────────────
@@ -227,16 +227,22 @@ export function RowShell({
       <div className={['rc-lbl', labelClass].filter(Boolean).join(' ')} style={labelStyle}>{label}</div>
       <div className="rc-slots">
         {slots.map((slot, i) => (
-          <div key={i} className={['rc-slot', i === 3 && slots.length > 3 ? 'rc-slot-mid' : undefined, slotClass?.(slot, i)].filter(Boolean).join(' ')}>
-            {slotPrefix?.(slot, i)}
-            <SlotBody
-              slot={slot}
-              nameClass={nameClass}
-              actClass={actClass}
-              nameStyle={nameStyle?.(slot)}
-              separator={slotSeparator?.(slot, i)}
-            />
-          </div>
+          <Fragment key={i}>
+            {/* 部队量表（六格）时，第 4 格前面插一条真分隔线 —— 它是独立 flex item，
+                不占任何一格的宽度；做成 border/padding 会让第 4 格比别的格窄 6px，
+                而几何算的是等宽。 */}
+            {i === 3 && slots.length > 3 && <span className="rc-slot-sep" aria-hidden="true" />}
+            <div className={['rc-slot', slotClass?.(slot, i)].filter(Boolean).join(' ')}>
+              {slotPrefix?.(slot, i)}
+              <SlotBody
+                slot={slot}
+                nameClass={nameClass}
+                actClass={actClass}
+                nameStyle={nameStyle?.(slot)}
+                separator={slotSeparator?.(slot, i)}
+              />
+            </div>
+          </Fragment>
         ))}
       </div>
       <ODValue od={od} />

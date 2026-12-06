@@ -13,7 +13,7 @@
 import { describe, expect, it } from 'vitest';
 import { computeTurnPlanner, createDefaultState } from '../../engine/turnPlanner';
 import type { ComputedTurnResult, FrontAction, PlannerTurn, TurnPlannerChar, TurnPlannerState } from '../../types';
-import { applyCharEdit, charIdentity, ensureCharIds, swapCharRecords } from './charIdentity';
+import { applyCharEdit, backSlotChars, charIdentity, ensureCharIds, swapCharRecords } from '../../engine/charIdentity';
 import { buildCharSkills, buildChartModel, charColor } from './rowChartModel';
 
 // ─── Fixtures ─────────────────────────────────────────────────
@@ -256,5 +256,31 @@ describe('swapCharRecords', () => {
     const out = swapCharRecords(c, 0, 2);
     expect(out.map(x => x.name)).toEqual(['C', 'B', 'A', 'D', 'E', 'F']);
     expect(c.map(x => x.name)).toEqual(['A', 'B', 'C', 'D', 'E', 'F']);
+  });
+});
+
+// ─── 部队量表（六人全可动） ────────────────────────────────────
+
+describe('backSlotChars', () => {
+  it('前排一个人都没填时返回空数组，不是把六个人全算成「后排」', () => {
+    expect(backSlotChars(turn('1', [-1, -1, -1]), chars())).toEqual([]);
+  });
+
+  it('前排满员时按身份序号给出剩下三个人', () => {
+    expect(backSlotChars(turn('1', [0, 1, 2]), chars())).toEqual([3, 4, 5]);
+  });
+});
+
+describe('applyCharEdit · 部队量表六格', () => {
+  it('换名互换时六格的 charIndex 跟着搬，两个格子里的人对调', () => {
+    const base = state();
+    const squad = [0, 1, 2, 3, 4, 5].map(charIndex => ({
+      charIndex, action: '', spCost: 0, spGain: 0, odGain: 0, dr: 0,
+    }));
+    const t = { ...turn('1', [0, 1, 2]), squadActions: squad };
+
+    const next = applyCharEdit(base.characters, [t], 0, { ...base.characters[0], name: 'C' });
+    // A 与 C 互换：原来坐 A（槽 0）的格变成槽 2，原来坐 C（槽 2）的格变成槽 0。
+    expect(next.turns[0].squadActions!.map(a => a.charIndex)).toEqual([2, 1, 0, 3, 4, 5]);
   });
 });

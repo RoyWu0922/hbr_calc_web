@@ -9,7 +9,7 @@ import { createDefaultState } from '../../engine/turnPlanner';
 import { defaultSquadActions } from '../../engine/squadPlan';
 import type { FrontAction, PlannerTurn, TurnPlannerState } from '../../types';
 import { buildCharSkills, buildChartModel, type ChartModel, type ChartTurnRow } from './rowChartModel';
-import { derivedActionWidth, rowRootMinWidth } from './chartGeometry';
+import { derivedActionWidth, rowRootMinWidth, splitMinWidth, tableMinWidth, tableWidth, type RowFormat } from './chartGeometry';
 
 function fa(charIndex: number, action = ''): FrontAction {
   return { charIndex, action, spCost: 0, spGain: 0, odGain: 0, dr: 0 };
@@ -87,5 +87,31 @@ describe('简轴 · 部队量表', () => {
     // 同一个测量值喂进去，两个槽数算出来的地板都不许把行动挤到省略号。
     expect(derivedActionWidth('band', three, 40, 3)).toBeGreaterThanOrEqual(60);
     expect(derivedActionWidth('band', six, 40, 6)).toBeGreaterThanOrEqual(60);
+  });
+});
+
+describe('六槽几何', () => {
+  const FORMATS: RowFormat[] = ['band', 'zebra', 'rail', 'log', 'split'];
+  const AC = 96;   // 约 8 个汉字的技能名
+  const NAME = 44;
+
+  it('五种行版式在六槽下都放得下最长技能（含部队量表那条分隔）', () => {
+    for (const f of FORMATS) {
+      const root = rowRootMinWidth(f, AC, NAME, 6);
+      expect(derivedActionWidth(f, root, NAME, 6), f).toBeGreaterThanOrEqual(AC);
+    }
+  });
+
+  it('三槽那份地板不受影响（分隔只在 slotCount > 3 时计价）', () => {
+    for (const f of FORMATS) {
+      const root = rowRootMinWidth(f, AC, NAME, 3);
+      expect(derivedActionWidth(f, root, NAME, 3), f).toBeGreaterThanOrEqual(AC);
+    }
+  });
+
+  it('表格版式与双栏切换线也按槽数放大', () => {
+    expect(tableWidth(AC, 6)).toBeGreaterThan(tableWidth(AC, 3));
+    expect(tableMinWidth(AC, 6)).toBeGreaterThanOrEqual(tableWidth(AC, 6));
+    expect(splitMinWidth(AC, NAME, 6)).toBeGreaterThan(splitMinWidth(AC, NAME, 3));
   });
 });

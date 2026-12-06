@@ -21,7 +21,7 @@
  * `squadActions` 的原因：来回切换不该丢东西，只有「关了以后又改了 legacy」才会。
  */
 import type { FrontAction, PlannerTurn, SquadAction, TurnPlannerChar, TurnPlannerState } from '../types';
-import { backSlotChars } from '../components/TurnPlanner/charIdentity';
+import { backSlotChars } from './charIdentity';
 
 export const SQUAD_SLOT_COUNT = 6;
 
@@ -67,18 +67,28 @@ export function defaultSquadActions(turn: PlannerTurn, characters: readonly Turn
  *
  * `squadActions` 缺、长度不对、或者里面坏的条目（分享码被手改过）都退回 / 修成
  * 合法形状，而不是让下游拿 NaN 去索引 `sp[]`。
+ *
+ * 同一个人出现了两次时只留第一格，后面的当空：UI 里选过的人会从别的格消失（选人
+ * 等于「挪过去」），引擎这一层再兜一次，免得手改过的分享码给同一个人叠两份
+ * SP / OD / DR。
  */
 export function squadActionsOf(turn: PlannerTurn, characters: readonly TurnPlannerChar[]): SquadAction[] {
   const raw = turn.squadActions;
   if (!Array.isArray(raw) || raw.length !== SQUAD_SLOT_COUNT) return defaultSquadActions(turn, characters);
-  return raw.map(a => ({
-    charIndex: slotIndex(a?.charIndex, characters.length),
-    action: typeof a?.action === 'string' ? a.action : '',
-    spCost: num(a?.spCost),
-    spGain: num(a?.spGain),
-    odGain: num(a?.odGain),
-    dr: num(a?.dr),
-  }));
+  const seen = new Set<number>();
+  return raw.map(a => {
+    const ci = slotIndex(a?.charIndex, characters.length);
+    const unique = ci >= 0 && seen.has(ci) ? -1 : ci;
+    if (unique >= 0) seen.add(unique);
+    return {
+      charIndex: unique,
+      action: typeof a?.action === 'string' ? a.action : '',
+      spCost: num(a?.spCost),
+      spGain: num(a?.spGain),
+      odGain: num(a?.odGain),
+      dr: num(a?.dr),
+    };
+  });
 }
 
 /** 六格压回 legacy 的两块字段（有损：后三格的技能/OD/破坏无处安放）。 */

@@ -7,7 +7,7 @@
  *   3. 来回开关不丢数据 —— legacy 压出来的快照是有损的，所以六格要留着。
  */
 import { describe, expect, it } from 'vitest';
-import { computeTurnPlanner, createDefaultState } from './turnPlanner';
+import { computeTurnPlanner, convertODMode, createDefaultState } from './turnPlanner';
 import {
   SQUAD_SLOT_COUNT, defaultSquadActions, dematerializeSquadTables, dropSquadSnapshot,
   legacyFromSquad, materializeSquadTables, squadActionsOf, emptySquadAction,
@@ -194,5 +194,47 @@ describe('computeTurnPlanner · 部队量表', () => {
     const a = computeTurnPlanner(state([legacyTurn], { characters, turns: [legacyTurn] }));
     const b = computeTurnPlanner(state([squadTurn], { characters, turns: [squadTurn], squadTable: true }));
     expect(b).toEqual(a);
+  });
+});
+
+describe('convertODMode · 六格', () => {
+  it('百分比 ↔ hit 换算同时落在六格上，不只是 frontActions', () => {
+    const t = turn('1', {
+      frontActions: [fa(0, '', { odGain: 10 }), fa(1), fa(2)],
+      squadActions: [
+        squad(0, '', { odGain: 10 }), squad(1), squad(2),
+        squad(3, '', { odGain: 4 }), squad(4), squad(5),
+      ],
+    });
+    const s = state([t], { squadTable: true });
+    // 300% → 120 hit 是 ×0.4。
+    const next = convertODMode(s, 300, 120);
+    expect(next.turns[0].squadActions![0].odGain).toBe(4);
+    expect(next.turns[0].squadActions![3].odGain).toBe(1.6);
+    expect(next.turns[0].frontActions[0].odGain).toBe(4);
+  });
+
+  it('同形式（300 ↔ 500）只改 odMode，不动任何数值', () => {
+    const t = turn('1', { squadActions: [squad(0, '', { odGain: 3 }), ...Array.from({ length: 5 }, () => emptySquadAction())] });
+    const s = state([t], { squadTable: true });
+    const next = convertODMode(s, 300, 500);
+    expect(next.odMode).toBe(500);
+    expect(next.turns[0].squadActions![0].odGain).toBe(3);
+  });
+});
+
+describe('squadActionsOf · 同一个人不许重复', () => {
+  it('手改过的分享码里同一人坐两格，只留第一格，后面的当空', () => {
+    const charsSix = chars(['A', 'B', 'C', 'D', 'E', 'F']);
+    const t = turn('1', {
+      squadActions: [squad(0, ''), squad(0, '', { spGain: 5 }), squad(2), squad(3), squad(4), squad(5)],
+    });
+    const acts = squadActionsOf(t, charsSix);
+    expect(acts[0].charIndex).toBe(0);
+    expect(acts[1].charIndex).toBe(-1);
+    // 那一格的 SP 跟着空位一起不算了：引擎只认 charIndex >= 0。
+    const charsWithSp = chars(['A', 'B', 'C', 'D', 'E', 'F'], 10);
+    const r = computeTurnPlanner({ ...createDefaultState(), characters: charsWithSp, turns: [{ ...t, squadActions: acts }], squadTable: true })[0];
+    expect(r.sp[0]).toBe(10);
   });
 });

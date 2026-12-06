@@ -14,7 +14,7 @@
  * 老轴没有这个字段：`ensureCharIds` 把缺的、重复的 id 按槽位号补齐，老数据的行为
  * 与改动前完全一致。
  */
-import type { PlannerTurn, TurnPlannerChar } from '../../types';
+import type { PlannerTurn, TurnPlannerChar } from '../types';
 
 const isSlotId = (v: unknown, n: number): v is number =>
   typeof v === 'number' && Number.isInteger(v) && v >= 0 && v < n;
@@ -54,11 +54,16 @@ export function charIdentity(characters: readonly TurnPlannerChar[], ci: number)
 /**
  * 一回合里「后1、后2、后3」分别是谁：没进前三格的那三个人，按身份序号排。
  *
- * 详表、简轴和部队量表的默认值都读这一个函数，于是「后n」在任何视图里都是同一个人。
- * 前三格都没填时返回空数组（没有「后排」可言），调用方自己决定显示成什么。
+ * 前排一个人都没填时返回空数组 —— 没有前排就没有「后排」可言。部队量表要用这个
+ * 语义：后三格是可编辑的实数据，把六个人全算成「没上前排」再取前三个，会凭空把
+ * A/B/C 写进后三格并占住名额。
+ *
+ * 详表的 legacy 后三列仍用自己那段内联计算（前排全空时照样显示 A/B/C，那是改动前
+ * 的样子，不许变），简轴与 squadPlan 的默认值读这一个函数。
  */
 export function backSlotChars(turn: PlannerTurn, characters: readonly TurnPlannerChar[]): number[] {
   const front = new Set(turn.frontActions.map(a => a.charIndex).filter(i => Number.isInteger(i) && i >= 0 && i < characters.length));
+  if (front.size === 0) return [];
   const n = characters.length;
   const out: number[] = [];
   for (let i = 0; i < n; i++) if (!front.has(i)) out.push(i);

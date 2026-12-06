@@ -14,7 +14,7 @@
  */
 import type { ComputedTurnResult, PlannerTurn, TurnPlannerChar, TurnPlannerState } from '../../types';
 import { squadActionsOf } from '../../engine/squadPlan';
-import { charIdentity } from './charIdentity';
+import { charIdentity } from '../../engine/charIdentity';
 
 // ─── Formatting ───────────────────────────────────────────────
 
