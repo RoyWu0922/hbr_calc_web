@@ -227,7 +227,7 @@ export function RowShell({
       <div className={['rc-lbl', labelClass].filter(Boolean).join(' ')} style={labelStyle}>{label}</div>
       <div className="rc-slots">
         {slots.map((slot, i) => (
-          <div key={i} className={['rc-slot', slotClass?.(slot, i)].filter(Boolean).join(' ')}>
+          <div key={i} className={['rc-slot', i === 3 && slots.length > 3 ? 'rc-slot-mid' : undefined, slotClass?.(slot, i)].filter(Boolean).join(' ')}>
             {slotPrefix?.(slot, i)}
             <SlotBody
               slot={slot}

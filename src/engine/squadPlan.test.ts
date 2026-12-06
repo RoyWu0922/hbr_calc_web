@@ -1,0 +1,198 @@
+/**
+ * 部队量表（六人全可动）：两套数据之间的翻译 + 引擎的计算路径。
+ *
+ * 这张表要保证三件事：
+ *   1. 关着模式时，引擎算出来的值与引入这个功能之前一模一样（legacy 路径没动）；
+ *   2. 开着模式时，六个格子的 SP / OD / 破坏都算进本回合，前三格与 legacy 等价；
+ *   3. 来回开关不丢数据 —— legacy 压出来的快照是有损的，所以六格要留着。
+ */
+import { describe, expect, it } from 'vitest';
+import { computeTurnPlanner, createDefaultState } from './turnPlanner';
+import {
+  SQUAD_SLOT_COUNT, defaultSquadActions, dematerializeSquadTables, dropSquadSnapshot,
+  legacyFromSquad, materializeSquadTables, squadActionsOf, emptySquadAction,
+} from './squadPlan';
+import type { FrontAction, PlannerTurn, SquadAction, TurnPlannerState } from '../types';
+
+// ─── Fixtures ─────────────────────────────────────────────────
+
+function fa(charIndex: number, action = '', extra: Partial<FrontAction> = {}): FrontAction {
+  return { charIndex, action, spCost: 0, spGain: 0, odGain: 0, dr: 0, ...extra };
+}
+
+function squad(charIndex: number, action = '', extra: Partial<SquadAction> = {}): SquadAction {
+  return { charIndex, action, spCost: 0, spGain: 0, odGain: 0, dr: 0, ...extra };
+}
+
+function turn(roundLabel: string, opts: Partial<PlannerTurn> = {}): PlannerTurn {
+  return {
+    roundLabel,
+    turnType: 'normal',
+    frontActions: [fa(-1), fa(-1), fa(-1)],
+    backSPGain: [0, 0, 0],
+    jailOD: 0,
+    passiveOD: 0,
+    pursuitOD: 0,
+    passiveDR: 0,
+    bossDR: 0,
+    ...opts,
+  };
+}
+
+function chars(names: string[], sp = 0): TurnPlannerState['characters'] {
+  return names.map(name => ({ name, sp })) as TurnPlannerState['characters'];
+}
+
+function state(turns: PlannerTurn[], overrides: Partial<TurnPlannerState> = {}): TurnPlannerState {
+  return {
+    ...createDefaultState(),
+    characters: chars(['A', 'B', 'C', 'D', 'E', 'F']) as TurnPlannerState['characters'],
+    turns,
+    ...overrides,
+  };
+}
+
+// ─── 从 legacy 推六格 ─────────────────────────────────────────
+
+describe('defaultSquadActions', () => {
+  const characters = chars(['A', 'B', 'C', 'D', 'E', 'F']);
+
+  it('前三格照抄 frontActions，后三格吃 backSPGain 的净变化', () => {
+    const t = turn('1', {
+      frontActions: [fa(0, '普攻', { spCost: 3, spGain: 1, odGain: 0.5, dr: 2 }), fa(1, '大招'), fa(2)],
+      backSPGain: [4, 0, 1.5],
+    });
+    const acts = defaultSquadActions(t, characters);
+    expect(acts).toHaveLength(SQUAD_SLOT_COUNT);
+    expect(acts[0]).toEqual({ charIndex: 0, action: '普攻', spCost: 3, spGain: 1, odGain: 0.5, dr: 2 });
+    // 没上前三格的是 D/E/F，按身份序号排就是 3/4/5。
+    expect(acts.slice(3).map(a => a.charIndex)).toEqual([3, 4, 5]);
+    // legacy 的一个数是净变化，推过来只能全记成获得（消耗算 0）。
+    expect(acts.slice(3).map(a => [a.spCost, a.spGain])).toEqual([[0, 4], [0, 0], [0, 1.5]]);
+  });
+
+  it('后三格按身份序号排，不按槽位号', () => {
+    // 入场行换过名：槽 3 的身份序号是 5，槽 5 的是 3。
+    const swapped = chars(['A', 'B', 'C', 'D', 'E', 'F']);
+    swapped[3].id = 5;
+    swapped[5].id = 3;
+    const t = turn('1', { frontActions: [fa(0), fa(1), fa(2)], backSPGain: [7, 8, 9] });
+    const acts = defaultSquadActions(t, swapped);
+    // 后1 是身份序号最小的那个 —— 槽 5（id 3），于是它吃到 backSPGain[0]。
+    expect(acts[3].charIndex).toBe(5);
+    expect(acts[3].spGain).toBe(7);
+    expect(acts[4].charIndex).toBe(4);
+    expect(acts[5].charIndex).toBe(3);
+  });
+});
+
+describe('squadActionsOf', () => {
+  const characters = chars(['A', 'B', 'C', 'D', 'E', 'F']);
+
+  it('长度不对就退回从 legacy 推的一份', () => {
+    const t = turn('1', { frontActions: [fa(0), fa(1), fa(2)], squadActions: [squad(0)] });
+    expect(squadActionsOf(t, characters)).toHaveLength(SQUAD_SLOT_COUNT);
+  });
+
+  it('坏条目被修成合法形状，NaN 槽位当空', () => {
+    const junk = [{ charIndex: NaN, action: 7, spCost: 'x' }, ...Array.from({ length: 5 }, () => emptySquadAction())];
+    const acts = squadActionsOf(turn('1', { squadActions: junk as unknown as SquadAction[] }), characters);
+    expect(acts[0]).toEqual({ charIndex: -1, action: '', spCost: 0, spGain: 0, odGain: 0, dr: 0 });
+  });
+});
+
+// ─── 压回 legacy ─────────────────────────────────────────────
+
+describe('legacyFromSquad', () => {
+  it('前三格原样回去，后三格压成净 SP', () => {
+    const acts = [
+      squad(0, 'A技', { spCost: 2, spGain: 5, odGain: 1, dr: 3 }),
+      squad(1, 'B技'), squad(2),
+      squad(3, 'D技', { spCost: 4, spGain: 1 }), squad(4, '', { spGain: 2.5 }), squad(5),
+    ];
+    const { frontActions, backSPGain } = legacyFromSquad(acts);
+    expect(frontActions[0]).toEqual({ charIndex: 0, action: 'A技', spCost: 2, spGain: 5, odGain: 1, dr: 3 });
+    expect(backSPGain).toEqual([-3, 2.5, 0]);
+  });
+});
+
+describe('materialize / dematerialize', () => {
+  const characters = chars(['A', 'B', 'C', 'D', 'E', 'F']);
+
+  it('关模式只压有六格的那些回合，没进过部队量表的轴不多出字段', () => {
+    const plain = state([turn('1', { frontActions: [fa(0, 'x'), fa(1), fa(2)] })]);
+    const off = dematerializeSquadTables(plain);
+    expect(off[0]).not.toHaveProperty('squadActions');
+    expect(off[0].frontActions[0].action).toBe('x');
+  });
+
+  it('开→改→关→开：六格原样回来', () => {
+    const base = state([turn('1', { frontActions: [fa(0, '普攻'), fa(1), fa(2)], backSPGain: [2, 0, 0] })]);
+    const on = { ...base, squadTable: true, turns: materializeSquadTables(base) };
+    // 用户在后排格子里填了技能、OD、破坏 —— 这些在 legacy 里没有地方放。
+    const edited = on.turns.map(t => ({
+      ...t,
+      squadActions: squadActionsOf(t, characters).map((a, i) => (i === 4 ? { ...a, action: 'D技', odGain: 1.5, dr: 4 } : a)),
+    }));
+    const off = { ...on, squadTable: false, turns: dematerializeSquadTables({ ...on, turns: edited }) };
+    // legacy 侧只留得下净 SP。
+    expect(off.turns[0].backSPGain).toEqual([2, 0, 0]);
+    expect(off.turns[0].squadActions?.[4]).toMatchObject({ action: 'D技', odGain: 1.5, dr: 4 });
+    // 再开回来：六格还是那份，没有被 legacy 快照顶掉。
+    expect(dropSquadSnapshot(off.turns[0]).squadActions).toBeUndefined();
+    expect(squadActionsOf(off.turns[0], characters)[4].action).toBe('D技');
+  });
+});
+
+// ─── 引擎 ────────────────────────────────────────────────────
+
+describe('computeTurnPlanner · 部队量表', () => {
+  const characters = chars(['A', 'B', 'C', 'D', 'E', 'F'], 10);
+
+  it('关着模式时与没有这个字段完全一致', () => {
+    const t = turn('1', {
+      frontActions: [fa(0, '', { spCost: 2, spGain: 5, odGain: 1, dr: 3 }), fa(1), fa(2)],
+      backSPGain: [1, 2, 3],
+      jailOD: 0.5,
+      passiveDR: 1,
+      bossDR: 10,
+    });
+    const legacy = computeTurnPlanner(state([t], { characters, turns: [t] }));
+    const explicitOff = computeTurnPlanner(state([t], { characters, turns: [t], squadTable: false }));
+    expect(explicitOff).toEqual(legacy);
+  });
+
+  it('六个格子的 SP / OD / 破坏都算进这一回合', () => {
+    const t = turn('1', {
+      frontActions: [fa(0), fa(1), fa(2)],
+      squadActions: [
+        squad(0, '', { spCost: 3, spGain: 1, odGain: 1, dr: 2 }),
+        squad(1),
+        squad(2),
+        squad(3, 'D技', { spCost: 5, spGain: 2, odGain: 0.5, dr: 4 }),
+        squad(4, '', { spGain: 6 }),
+        squad(5),
+      ],
+      bossDR: 20,
+    });
+    const [r] = computeTurnPlanner(state([t], { characters, turns: [t], squadTable: true }));
+    // A: 10 - 3 + 1 = 8；D: 10 - 5 + 2 = 7；E: 10 + 6 = 16（legacy 走后排变化 SP 时
+    // 这三个数没有 OD / 破坏 可填）。
+    expect(r.sp).toEqual([8, 10, 10, 7, 16, 10]);
+    expect(r.odAssist).toBeCloseTo(1.5, 10);
+    expect(r.cumulativeDR).toBe(6);
+    expect(r.remainingDR).toBe(14);
+  });
+
+  it('六格填成 legacy 的样子时数值与 legacy 一致', () => {
+    const legacyTurn = turn('1', {
+      frontActions: [fa(0, '普攻', { spCost: 2, spGain: 1, odGain: 0.5, dr: 1 }), fa(1), fa(2)],
+      backSPGain: [2, 0, 1],
+      bossDR: 10,
+    });
+    const squadTurn = { ...legacyTurn, squadActions: defaultSquadActions(legacyTurn, characters) };
+    const a = computeTurnPlanner(state([legacyTurn], { characters, turns: [legacyTurn] }));
+    const b = computeTurnPlanner(state([squadTurn], { characters, turns: [squadTurn], squadTable: true }));
+    expect(b).toEqual(a);
+  });
+});

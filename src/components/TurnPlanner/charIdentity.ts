@@ -51,6 +51,21 @@ export function charIdentity(characters: readonly TurnPlannerChar[], ci: number)
   return isSlotId(id, characters.length) ? id : ci;
 }
 
+/**
+ * 一回合里「后1、后2、后3」分别是谁：没进前三格的那三个人，按身份序号排。
+ *
+ * 详表、简轴和部队量表的默认值都读这一个函数，于是「后n」在任何视图里都是同一个人。
+ * 前三格都没填时返回空数组（没有「后排」可言），调用方自己决定显示成什么。
+ */
+export function backSlotChars(turn: PlannerTurn, characters: readonly TurnPlannerChar[]): number[] {
+  const front = new Set(turn.frontActions.map(a => a.charIndex).filter(i => Number.isInteger(i) && i >= 0 && i < characters.length));
+  const n = characters.length;
+  const out: number[] = [];
+  for (let i = 0; i < n; i++) if (!front.has(i)) out.push(i);
+  out.sort((a, b) => charIdentity(characters, a) - charIdentity(characters, b));
+  return out;
+}
+
 /** 两个槽整条对调（name、sp、id 一起走），返回新数组。 */
 export function swapCharRecords<T extends TurnPlannerChar>(characters: readonly T[], i: number, j: number): T[] {
   const next = [...characters];
@@ -93,15 +108,17 @@ export function applyCharEdit(
 
   // 互换：对调的是两条【原有】记录，不是 patch。patch 只用来表达「这个名字是别人
   // 的名字」这个意图 —— 它本身已经是对方的名字，拿去填对面槽会让两个人同名。
+  const swapAction = <T extends { charIndex: number }>(a: T): T =>
+    (a.charIndex === otherIdx ? { ...a, charIndex: i } : a.charIndex === i ? { ...a, charIndex: otherIdx } : a);
+
   return {
     characters: swapCharRecords(characters, i, otherIdx),
     turns: turns.map(t => ({
       ...t,
-      frontActions: t.frontActions.map(fa => {
-        if (fa.charIndex === otherIdx) return { ...fa, charIndex: i };
-        if (fa.charIndex === i) return { ...fa, charIndex: otherIdx };
-        return fa;
-      }) as PlannerTurn['frontActions'],
+      frontActions: t.frontActions.map(swapAction) as PlannerTurn['frontActions'],
+      // 部队量表六格也是按槽位号存的，换名互换时一起搬，否则开着模式的轴换名后
+      // 六格里的人是错的（而 legacy 侧已经搬过了）。
+      ...(t.squadActions ? { squadActions: t.squadActions.map(swapAction) } : {}),
     })),
   };
 }

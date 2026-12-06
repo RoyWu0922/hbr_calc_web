@@ -13,6 +13,7 @@
  * testable without a component renderer.
  */
 import type { ComputedTurnResult, PlannerTurn, TurnPlannerChar, TurnPlannerState } from '../../types';
+import { squadActionsOf } from '../../engine/squadPlan';
 import { charIdentity } from './charIdentity';
 
 // ─── Formatting ───────────────────────────────────────────────
@@ -120,7 +121,11 @@ export interface ChartTurnRow {
   extraIsRed: boolean;
   /** Zebra stripe, keyed on ti so it stays aligned when 词条行 are filtered out. */
   stripe: boolean;
-  slots: [ChartSlot, ChartSlot, ChartSlot];
+  /**
+   * 行动槽。常驻 3 个（前1-前3）；部队量表开着时是 6 个（六格各一对角色+行动），
+   * `ChartModel.slotCount` 说明这一版轴是哪种，版式据此排布和算宽度。
+   */
+  slots: ChartSlot[];
   rowBg: string;
   sOdStyle: '' | 's1' | 's2' | 's3';
   od: ODModel;
@@ -182,6 +187,11 @@ export interface ChartModel {
   charNames: string[];
   /** Number of kind==='turn' rows in `rows`. */
   nTurns: number;
+  /**
+   * 每回合几个行动槽：常驻 3；部队量表开着时 6。版式用它排模板、算最小宽度，
+   * 于是「同一张轴、同一版式、开着/关着模式」都还是同一套布局规则。
+   */
+  slotCount: number;
   odDec: number;
   odOverflowDec: number;
 }
@@ -341,8 +351,13 @@ export function buildChartModel(state: TurnPlannerState, computed: ComputedTurnR
   });
 
   const laneByChar: ChartLane[][][] = characters.map(() => turns.map(() => []));
+  // 部队量表开着时每回合六个行动槽，泳道也跟着放六条 —— 六格各自选人，同一个人
+  // 可能在不同回合出现在不同格里，泳道按角色聚合才对。
+  const squadMode = !!state.squadTable;
+  const slotCount = squadMode ? 6 : 3;
   turns.forEach((turn, ti) => {
-    turn.frontActions.forEach((fa, slotIndex) => {
+    const acts = squadMode ? squadActionsOf(turn, characters) : turn.frontActions;
+    acts.forEach((fa, slotIndex) => {
       const ci = fa.charIndex;
       // Reads the RAW state value, so it needs the same validity test toSlot uses
       // rather than a bare range check — NaN would slip past one and index
@@ -396,11 +411,13 @@ export function buildChartModel(state: TurnPlannerState, computed: ComputedTurnR
       isExtra,
       extraIsRed,
       stripe: ti % 2 === 0,
-      slots: [
-        toSlot(turn.frontActions[0], characters),
-        toSlot(turn.frontActions[1], characters),
-        toSlot(turn.frontActions[2], characters),
-      ],
+      slots: squadMode
+        ? squadActionsOf(turn, characters).map(a => toSlot(a, characters))
+        : [
+            toSlot(turn.frontActions[0], characters),
+            toSlot(turn.frontActions[1], characters),
+            toSlot(turn.frontActions[2], characters),
+          ],
       rowBg: computeRowBg(sOdStyle, { isOD, isODin, extraIsRed, isExtra }),
       sOdStyle,
       od,
@@ -418,6 +435,7 @@ export function buildChartModel(state: TurnPlannerState, computed: ComputedTurnR
       .sort((a, b) => a.colorIndex - b.colorIndex),
     charNames: characters.map(c => c.name.trim()).filter(Boolean),
     nTurns: rows.reduce((n, r) => (r.kind === 'turn' ? n + 1 : n), 0),
+    slotCount,
     odDec,
     odOverflowDec,
   };

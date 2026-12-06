@@ -176,6 +176,22 @@ export interface FrontAction {
   dr: number;
 }
 
+/**
+ * 部队量表模式下的一个行动格。
+ *
+ * 与 FrontAction 同样的字段，区别只有一个：charIndex 由用户自己选，六格里坐谁都行，
+ * 不像 frontActions 那样固定前三格。仅当 TurnPlannerState.squadTable 为真时生效；
+ * 关掉模式后这些格原样留在 turns[].squadActions 里（不删），所以再打开能完整恢复。
+ */
+export interface SquadAction {
+  charIndex: number;
+  action: string;
+  spCost: number;
+  spGain: number;
+  odGain: number;
+  dr: number;
+}
+
 export type TurnType = 'normal' | 'extra';
 export type ODMode = 120 | 300;
 
@@ -190,6 +206,15 @@ export interface PlannerTurn {
   passiveDR: number;     // 被动破坏率 (default 0)
   bossDR: number;        // BOSS DR this turn (column AB)
   encounterModifier?: string; // 遭遇战词条文本（空=普通行，有值=词条行）
+  /**
+   * 部队量表（六人全可动）的行动格，长度 6，与 frontActions/backSPGain 并存。
+   *
+   * 模式关着时字段也留着，回开时原样恢复；模式开着时它是唯一的计算来源。
+   * 关模式会把它压成一份 legacy 快照（前三格进 frontActions，后三格净SP进
+   * backSPGain），而 legacy 侧再被编辑就把它清掉 —— 两边只有一个是真的，见
+   * engine/squadPlan.ts。
+   */
+  squadActions?: SquadAction[];
 }
 
 export interface TurnPlannerState {
@@ -200,6 +225,14 @@ export interface TurnPlannerState {
   showPursuit: boolean;       // 是否显示追击
   exScore: boolean;           // ex打分模式：OD上限500/200，额外OD4/OD5回合
   showDrag?: boolean;         // 是否显示拖拽换序手柄
+  /**
+   * 部队量表：六人全可动的模式开关。
+   *
+   * 关着时排轴的一切行为、数据与计算都跟没有这个功能时一模一样（legacy 路径原样
+   * 不动）；开着时每一回合改成 6 个自选角色的行动格（turns[].squadActions），
+   * 计算只读那一份。跟着 state 一起存盘/分享/同步，因为它是这张轴自身的形状。
+   */
+  squadTable?: boolean;
   /**
    * 角色技能栏的手写覆盖，键是身份序号（见 charIdentity.ts），不是槽位号。
    *

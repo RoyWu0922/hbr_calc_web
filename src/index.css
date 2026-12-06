@@ -848,6 +848,9 @@ html[data-translucent='true'] .planner-table thead th.bg-bg-card { position: sta
 }
 .rc-slots { display: flex; gap: 2px; min-width: 0; }
 .rc-slot { display: flex; align-items: center; flex: 1 1 0; gap: 3px; min-width: 0; }
+/* 部队量表（六格）时，前3 与后3 之间留一条分隔，读起来是两段而不是六个等价格子。
+   真 border，不用伪元素 —— 导出会丢掉 content:"" 的东西。 */
+.rc-slot-mid { border-left: 1px solid var(--rc-grid); padding-left: 5px; }
 .rc-nm {
   flex: 0 0 30%;
   /* Floor, not a redesign of the 30/70 split. The mockups were reviewed on a

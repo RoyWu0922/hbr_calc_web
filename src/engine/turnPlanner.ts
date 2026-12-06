@@ -1,16 +1,23 @@
 import { TurnPlannerState, ComputedTurnResult } from '../types';
+import { squadActionsOf } from './squadPlan';
 
 /**
  * Compute per-turn SP, OD, and DR.
  * OD is deducted simply during the OD turn (no 前置/后置 distinction).
+ *
+ * 两条互不干扰的路径：`squadTable` 开着时每回合读六格自选行动（squadActionsOf），
+ * 关着时代码与引入部队量表之前一字不差 —— 老轴的数值表现必须原样保留，所以这里
+ * 不是把两条路径合并成一个更通用的循环，而是并排放着。
  */
 export function computeTurnPlanner(state: TurnPlannerState): ComputedTurnResult[] {
   const { odMode, characters, turns, defaultPassiveOD } = state;
+  const squadTable = !!state.squadTable;
   const results: ComputedTurnResult[] = [];
 
   const sp: number[] = characters.map(c => c.sp);
   let odAssist = 0;
-  let odCap = 0;
+  // Assigned before every read inside the loop, so it needs no seed. `odCap` is
+  // shadowed per-iteration instead of carried: it is only the capped value.
   let cumulativeDR = 0;
   let totalBossDR = 0;
 
@@ -24,21 +31,31 @@ export function computeTurnPlanner(state: TurnPlannerState): ComputedTurnResult[
     const odCost = odLevel ? (odMode / maxODLevel) * odLevel : 0;
 
     // ── SP ────────────────────────────────────────────────
-    for (const fa of turn.frontActions) {
-      if (fa.charIndex >= 0 && fa.charIndex < 6) {
-        sp[fa.charIndex] = sp[fa.charIndex] - fa.spCost + fa.spGain;
+    // 六格只在开模式时算一次，SP / OD / DR 三段共用，别在每段里各解析一遍。
+    const squadActs = squadTable ? squadActionsOf(turn, characters) : null;
+    if (squadActs) {
+      for (const a of squadActs) {
+        if (a.charIndex >= 0) sp[a.charIndex] = sp[a.charIndex] - a.spCost + a.spGain;
       }
-    }
-    const frontIndices = new Set(turn.frontActions.map(a => a.charIndex).filter(i => i >= 0));
-    for (let i = 0; i < 6; i++) {
-      if (!frontIndices.has(i)) {
-        const backIdx = [0, 1, 2, 3, 4, 5].filter(j => !frontIndices.has(j)).indexOf(i);
-        if (backIdx >= 0 && backIdx < 3) sp[i] += turn.backSPGain[backIdx];
+    } else {
+      for (const fa of turn.frontActions) {
+        if (fa.charIndex >= 0 && fa.charIndex < 6) {
+          sp[fa.charIndex] = sp[fa.charIndex] - fa.spCost + fa.spGain;
+        }
+      }
+      const frontIndices = new Set(turn.frontActions.map(a => a.charIndex).filter(i => i >= 0));
+      for (let i = 0; i < 6; i++) {
+        if (!frontIndices.has(i)) {
+          const backIdx = [0, 1, 2, 3, 4, 5].filter(j => !frontIndices.has(j)).indexOf(i);
+          if (backIdx >= 0 && backIdx < 3) sp[i] += turn.backSPGain[backIdx];
+        }
       }
     }
 
     // ── OD ──────────────────────────────────────────────────
-    const frontOD = turn.frontActions.reduce((s, a) => s + a.odGain, 0);
+    const frontOD = squadActs
+      ? squadActs.reduce((s, a) => s + a.odGain, 0)
+      : turn.frontActions.reduce((s, a) => s + a.odGain, 0);
     const isOD = isODRound(turn.roundLabel);
 
     // OD turn (not OD内): discard overflow, then subtract cost
@@ -50,15 +67,18 @@ export function computeTurnPlanner(state: TurnPlannerState): ComputedTurnResult[
     const passiveBonus = ti === 0 ? defaultPassiveOD : 0;
     odAssist += frontOD + turn.jailOD + turn.passiveOD + (turn.pursuitOD ?? 0) + passiveBonus;
 
-    // Cap
-    odCap = Math.min(odAssist, odMode);
+    // Cap. Per-iteration: the capped value is only ever read for this turn's
+    // result, so a module-level variable (and its dead `= 0` seed) is not needed.
+    const odCap = Math.min(odAssist, odMode);
 
     // ── DR ────────────────────────────────────────────────
     // Reset DR after encounter modifier row (new phase)
     if (ti > 0 && turns[ti - 1].encounterModifier !== undefined) {
       cumulativeDR = 0;
     }
-    const frontDR = turn.frontActions.reduce((s, a) => s + a.dr, 0);
+    const frontDR = squadActs
+      ? squadActs.reduce((s, a) => s + a.dr, 0)
+      : turn.frontActions.reduce((s, a) => s + a.dr, 0);
     cumulativeDR += frontDR + (turn.passiveDR ?? 0);
     const remainingDR = totalBossDR > 0 ? Math.max(0, totalBossDR - cumulativeDR) : 0;
 
@@ -104,6 +124,7 @@ export function createDefaultState(): TurnPlannerState {
     showPursuit: false,
     exScore: false,
     showDrag: false,
+    squadTable: false,
     characters: [emptyChar, emptyChar, emptyChar, emptyChar, emptyChar, emptyChar] as TurnPlannerState['characters'],
     turns: defaultTurns,
   };

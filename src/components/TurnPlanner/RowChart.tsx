@@ -210,7 +210,7 @@ export function ChartHost({
   const { acWidth, acWidthTable, nameWidth } = useActionWidths(model);
   // Two columns only while both halves can hold a full action at their floor.
   // Below that the format renders one full-width column (same list, same styling).
-  const cols = width >= splitMinWidth(acWidth, nameWidth) ? 2 : 1;
+  const cols = width >= splitMinWidth(acWidth, nameWidth, model.slotCount) ? 2 : 1;
   return (
     <div ref={hostRef} data-timeline-export className="card overflow-x-auto !p-0 w-full md:flex-1">
       <Variant model={model} meta={meta} cols={cols} acWidth={acWidth} acWidthTable={acWidthTable} nameWidth={nameWidth} />
